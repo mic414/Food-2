@@ -7,8 +7,10 @@ const state = {
   dishId: null,
   selectedCategory: 'all',
   selectedSpice: 'all',
+  selectedFilterRegion: 'all',
   searchQuery: '',
   selectedRegionId: 'seoul',
+  drawerRatingFilter: 'all',
   savedItems: loadSavedItems(),
   drawerOpen: false
 };
@@ -29,12 +31,27 @@ const toastRegion = document.getElementById('toast-region');
 
 let toastTimer = null;
 
+function normalizeSavedItem(item) {
+  if (!item || typeof item.id !== 'string') return null;
+  const parsedRating = Number(item.rating);
+  const rating = Number.isFinite(parsedRating) && parsedRating >= 1 && parsedRating <= 5
+    ? Math.round(parsedRating)
+    : 0;
+  return {
+    id: item.id,
+    rating,
+    note: typeof item.note === 'string' ? item.note : '',
+    updatedAt: typeof item.updatedAt === 'string' ? item.updatedAt : ''
+  };
+}
+
 function loadSavedItems() {
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);
     if (!raw) return [];
     const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
+    if (!Array.isArray(parsed)) return [];
+    return parsed.map(normalizeSavedItem).filter(Boolean);
   } catch {
     return [];
   }
@@ -53,6 +70,10 @@ function isDishSaved(dishId) {
   return state.savedItems.some((item) => item.id === dishId);
 }
 
+function getSavedItem(dishId) {
+  return state.savedItems.find((item) => item.id === dishId) || null;
+}
+
 function toggleSaveDish(dishId) {
   const dish = DISHES.find((d) => d.id === dishId);
   if (!dish) return;
@@ -62,7 +83,7 @@ function toggleSaveDish(dishId) {
     showToast(`已從清單移除「${dish.name}」`);
   } else {
     state.savedItems = [
-      { id: dishId, note: '' },
+      { id: dishId, rating: 0, note: '', updatedAt: new Date().toISOString() },
       ...state.savedItems
     ];
     showToast(`已加入「${dish.name}」至美食清單`);
@@ -70,16 +91,47 @@ function toggleSaveDish(dishId) {
 
   persistSavedItems();
   updateSaveButtonsInDOM();
+  if (state.route === 'dish' && state.dishId === dishId) {
+    renderCurrentRoute();
+  }
   if (state.drawerOpen) {
     renderDrawerContent();
   }
 }
 
+function updateSavedRating(dishId, nextRating) {
+  const numeric = Number(nextRating);
+  const sanitized = Number.isFinite(numeric) && numeric >= 1 && numeric <= 5 ? Math.round(numeric) : 0;
+
+  state.savedItems = state.savedItems.map((item) => {
+    if (item.id !== dishId) return item;
+    const toggled = item.rating === sanitized ? 0 : sanitized;
+    return {
+      ...item,
+      rating: toggled,
+      updatedAt: new Date().toISOString()
+    };
+  });
+
+  persistSavedItems();
+  syncRatingWidgetsInDOM(dishId);
+  updateDrawerSummaryStats();
+  updateDrawerAnalyticsPanel();
+}
+
 function updateSavedNote(dishId, noteText) {
   state.savedItems = state.savedItems.map((item) =>
-    item.id === dishId ? { ...item, note: noteText } : item
+    item.id === dishId
+      ? { ...item, note: noteText, updatedAt: new Date().toISOString() }
+      : item
   );
   persistSavedItems();
+
+  document.querySelectorAll(`[data-note-dish="${dishId}"]`).forEach((textarea) => {
+    if (textarea.value !== noteText) {
+      textarea.value = noteText;
+    }
+  });
 }
 
 function updateSavedCountUI() {
@@ -226,8 +278,16 @@ function renderDishCard(dish) {
 }
 
 function renderHomeView() {
-  const photoDishes = DISHES.filter((d) => Boolean(d.image));
-  const archiveDishes = DISHES.filter((d) => !d.image);
+  const featuredIds = new Set([
+    'bibimbap',
+    'samgyeopsal',
+    'kimchi-jjigae',
+    'tteokbokki',
+    'yangnyeom-chicken',
+    'samgyetang'
+  ]);
+  const featuredDishes = DISHES.filter((d) => featuredIds.has(d.id));
+  const regionalDishes = DISHES.filter((d) => !featuredIds.has(d.id));
 
   return `
     <div class="view-fade-in">
@@ -284,13 +344,13 @@ function renderHomeView() {
           <div class="section-head">
             <div>
               <h2 class="section-title">精選代表料理</h2>
-              <p class="section-subtitle">五道最能代表韓國炭火、發酵與街頭日常的經典席面</p>
+              <p class="section-subtitle">六道最能代表韓國炭火、發酵與滋補日常的經典席面</p>
             </div>
             <a href="#/dishes" class="section-link">查看全部 ${DISHES.length} 道料理 &rarr;</a>
           </div>
 
           <div class="dish-grid">
-            ${photoDishes.map(renderDishCard).join('')}
+            ${featuredDishes.map(renderDishCard).join('')}
           </div>
         </div>
       </section>
@@ -300,17 +360,19 @@ function renderHomeView() {
           <div class="section-head">
             <div>
               <h2 class="section-title">地方風味名錄</h2>
-              <p class="section-subtitle">深入平壤、春川、釜山與濟州的地方餐桌，發掘觀光大街之外的在地靈魂</p>
+              <p class="section-subtitle">深入平壤、春川、釜山、全羅與濟州的地方餐桌，發掘觀光大街之外的在地靈魂</p>
             </div>
             <a href="#/regions" class="section-link">進入互動風味地圖 &rarr;</a>
           </div>
 
           <div class="archive-ledger">
-            ${archiveDishes
+            ${regionalDishes
               .map(
                 (dish) => `
               <article class="archive-row">
-                <div class="archive-emblem">${renderMotifSvg(dish.motif)}</div>
+                <a href="#/dish/${escapeHtml(dish.id)}" class="archive-thumb" aria-label="查看 ${escapeHtml(dish.name)} 詳情">
+                  ${renderDishImageMarkup(dish)}
+                </a>
                 <div>
                   <div class="meta-line">
                     <span>${escapeHtml(dish.regionName)}</span>
@@ -337,35 +399,91 @@ function renderHomeView() {
     </div>`;
 }
 
+function matchesSearchAndNonCategoryFilters(dish) {
+  if (state.selectedSpice === 'mild' && dish.spice > 1) return false;
+  if (state.selectedSpice === 'medium' && (dish.spice < 2 || dish.spice > 3)) return false;
+  if (state.selectedSpice === 'hot' && dish.spice < 4) return false;
+  if (state.selectedFilterRegion !== 'all' && dish.regionId !== state.selectedFilterRegion) {
+    return false;
+  }
+
+  const rawQuery = state.searchQuery.trim().toLowerCase();
+  if (rawQuery) {
+    const terms = rawQuery.split(/\s+/).filter(Boolean);
+    const haystack = [
+      dish.name,
+      dish.hangul,
+      dish.romanization,
+      dish.categoryLabel,
+      dish.regionName,
+      dish.summary,
+      dish.essay,
+      ...dish.ingredients,
+      ...dish.pairings
+    ]
+      .join(' ')
+      .toLowerCase();
+    return terms.every((term) => haystack.includes(term));
+  }
+  return true;
+}
+
 function getFilteredDishes() {
-  const query = state.searchQuery.trim().toLowerCase();
   return DISHES.filter((dish) => {
     if (state.selectedCategory !== 'all' && dish.category !== state.selectedCategory) {
       return false;
     }
-    if (state.selectedSpice === 'mild' && dish.spice > 1) return false;
-    if (state.selectedSpice === 'medium' && (dish.spice < 2 || dish.spice > 3)) return false;
-    if (state.selectedSpice === 'hot' && dish.spice < 4) return false;
-
-    if (query) {
-      const haystack = [
-        dish.name,
-        dish.hangul,
-        dish.romanization,
-        dish.regionName,
-        dish.summary,
-        ...dish.ingredients
-      ]
-        .join(' ')
-        .toLowerCase();
-      if (!haystack.includes(query)) return false;
-    }
-    return true;
+    return matchesSearchAndNonCategoryFilters(dish);
   });
+}
+
+function getCategoryCounts() {
+  const baseMatched = DISHES.filter(matchesSearchAndNonCategoryFilters);
+  const counts = { all: baseMatched.length };
+  CATEGORIES.forEach((cat) => {
+    if (cat.id !== 'all') {
+      counts[cat.id] = baseMatched.filter((d) => d.category === cat.id).length;
+    }
+  });
+  return counts;
+}
+
+function hasActiveDishFilters() {
+  return (
+    state.selectedCategory !== 'all' ||
+    state.selectedSpice !== 'all' ||
+    state.selectedFilterRegion !== 'all' ||
+    state.searchQuery.trim() !== ''
+  );
+}
+
+function renderResultsSummaryMarkup(filteredCount) {
+  const trimmedQuery = state.searchQuery.trim();
+  const queryNote = trimmedQuery ? `（關鍵字：「${escapeHtml(trimmedQuery)}」）` : '';
+  return `
+    <span>符合條件：共 ${filteredCount} 道料理${queryNote}</span>
+    ${
+      hasActiveDishFilters()
+        ? '<button type="button" id="reset-filters-btn" class="btn-ghost">重設全部篩選</button>'
+        : ''
+    }`;
+}
+
+function renderDishesResultsMarkup(filtered) {
+  if (filtered.length === 0) {
+    return `
+      <div class="empty-state">
+        <p class="hero-lead" style="margin: 0 auto 1.25rem;">沒有找到符合目前搜尋或篩選條件的韓國料理。</p>
+        <button type="button" id="empty-reset-btn" class="btn-secondary">顯示全部料理</button>
+      </div>`;
+  }
+  return `<div class="dish-grid">${filtered.map(renderDishCard).join('')}</div>`;
 }
 
 function renderDishesView() {
   const filtered = getFilteredDishes();
+  const counts = getCategoryCounts();
+  const hasQuery = state.searchQuery.length > 0;
 
   return `
     <div class="view-fade-in">
@@ -373,7 +491,7 @@ function renderDishesView() {
         <div class="container">
           <p class="editorial-kicker">完整索引目錄</p>
           <h1 class="page-title">韓國美食圖鑑</h1>
-          <p class="page-lead">依據料理類型、辣度層級或食材關鍵字篩選，快速規劃您的韓國飲食探索清單。</p>
+          <p class="page-lead">輸入中文菜名、韓文、食材或產區即時搜尋，並搭配分類與辣度篩選快速鎖定理想料理。</p>
         </div>
       </section>
 
@@ -390,7 +508,8 @@ function renderDishesView() {
                   aria-selected="${state.selectedCategory === cat.id ? 'true' : 'false'}"
                   data-filter-category="${escapeHtml(cat.id)}"
                 >
-                  ${escapeHtml(cat.label)}
+                  <span>${escapeHtml(cat.label)}</span>
+                  <span class="tab-count" data-category-count="${escapeHtml(cat.id)}">${counts[cat.id] ?? 0}</span>
                 </button>`
               ).join('')}
             </div>
@@ -405,11 +524,34 @@ function renderDishesView() {
                   type="search"
                   id="dish-search-input"
                   class="search-input"
-                  placeholder="搜尋菜名、韓文或食材..."
+                  placeholder="搜尋菜名、韓文、食材或產區..."
                   value="${escapeHtml(state.searchQuery)}"
-                  aria-label="搜尋韓國料理"
+                  aria-label="即時搜尋韓國料理"
+                  autocomplete="off"
                 />
+                <button
+                  type="button"
+                  id="clear-search-btn"
+                  class="search-clear-btn"
+                  aria-label="清除搜尋關鍵字"
+                  ${hasQuery ? '' : 'hidden'}
+                >
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                    <line x1="18" y1="6" x2="6" y2="18"></line>
+                    <line x1="6" y1="6" x2="18" y2="18"></line>
+                  </svg>
+                </button>
               </div>
+
+              <select id="region-filter-select" class="select-control" aria-label="依產區篩選">
+                <option value="all" ${state.selectedFilterRegion === 'all' ? 'selected' : ''}>全部產區</option>
+                ${REGIONS.map(
+                  (reg) => `
+                  <option value="${escapeHtml(reg.id)}" ${state.selectedFilterRegion === reg.id ? 'selected' : ''}>
+                    ${escapeHtml(reg.name)}
+                  </option>`
+                ).join('')}
+              </select>
 
               <select id="spice-filter-select" class="select-control" aria-label="依辣度篩選">
                 ${SPICE_LEVELS.map(
@@ -422,29 +564,13 @@ function renderDishesView() {
             </div>
           </div>
 
-          <div class="results-summary">
-            <span>符合條件：共 ${filtered.length} 道料理</span>
-            ${
-              state.selectedCategory !== 'all' || state.selectedSpice !== 'all' || state.searchQuery
-                ? '<button type="button" id="reset-filters-btn" class="btn-ghost">重設篩選條件</button>'
-                : ''
-            }
+          <div id="dishes-results-summary" class="results-summary">
+            ${renderResultsSummaryMarkup(filtered.length)}
           </div>
         </div>
 
         <div id="dishes-results-container">
-          ${
-            filtered.length === 0
-              ? `
-            <div class="empty-state">
-              <p class="hero-lead" style="margin: 0 auto 1.25rem;">沒有找到符合目前條件的韓國料理。</p>
-              <button type="button" id="empty-reset-btn" class="btn-secondary">顯示全部料理</button>
-            </div>`
-              : `
-            <div class="dish-grid">
-              ${filtered.map(renderDishCard).join('')}
-            </div>`
-          }
+          ${renderDishesResultsMarkup(filtered)}
         </div>
       </section>
     </div>`;
@@ -672,6 +798,29 @@ function renderDishDetailView(dishId) {
               ${renderSaveButton(dish.id)}
               <a href="#/regions" class="btn-secondary">探索「${escapeHtml(dish.regionName)}」風土</a>
             </div>
+
+            ${
+              (() => {
+                const savedEntry = getSavedItem(dish.id);
+                if (!savedEntry) return '';
+                return `
+                  <div class="detail-personal-journal">
+                    <div class="journal-head">
+                      <span class="journal-title">我的品嚐紀錄</span>
+                      <span class="journal-saved-hint">已自動儲存至本機</span>
+                    </div>
+                    ${renderStarRatingControl(dish.id, savedEntry.rating, dish.name)}
+                    <label class="saved-field-label" for="detail-note-${escapeHtml(dish.id)}">品嚐心得筆記</label>
+                    <textarea
+                      id="detail-note-${escapeHtml(dish.id)}"
+                      class="saved-note-input"
+                      rows="3"
+                      placeholder="記錄實際品嚐口感、造訪店家或推薦點法..."
+                      data-note-dish="${escapeHtml(dish.id)}"
+                    >${escapeHtml(savedEntry.note || '')}</textarea>
+                  </div>`;
+              })()
+            }
           </div>
         </section>
 
@@ -719,37 +868,209 @@ function renderDishDetailView(dishId) {
     </div>`;
 }
 
-function renderDrawerContent() {
-  if (!drawerBody) return;
+function renderStarSvg(filled) {
+  return filled
+    ? `<svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+         <polygon points="12 2.5 15.09 8.76 22 9.77 17 14.64 18.18 21.52 12 18.27 5.82 21.52 7 14.64 2 9.77 8.91 8.76 12 2.5" />
+       </svg>`
+    : `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+         <polygon points="12 2.5 15.09 8.76 22 9.77 17 14.64 18.18 21.52 12 18.27 5.82 21.52 7 14.64 2 9.77 8.91 8.76 12 2.5" />
+       </svg>`;
+}
 
-  if (state.savedItems.length === 0) {
-    drawerBody.innerHTML = `
-      <div class="empty-state" style="padding: 2.5rem 1.25rem;">
-        <p style="margin: 0 0 0.75rem; font-weight: 500;">目前尚未收藏任何料理</p>
-        <p style="margin: 0 0 1.25rem; font-size: 0.875rem; color: var(--text-secondary);">
-          瀏覽美食圖鑑並點擊「加入清單」，即可建立您的韓國旅遊必吃行程與筆記。
-        </p>
-        <a href="#/dishes" id="drawer-browse-link" class="btn-primary">前往探索美食</a>
+function renderStarRatingControl(dishId, currentRating, dishName) {
+  const ratingText = currentRating > 0 ? `${currentRating} / 5 星` : '尚未評分';
+  return `
+    <div class="rating-row" data-rating-widget="${escapeHtml(dishId)}">
+      <span class="rating-label">自訂評分</span>
+      <div class="star-group" role="radiogroup" aria-label="${escapeHtml(dishName)} 評分（1 至 5 星）">
+        ${[1, 2, 3, 4, 5]
+          .map((star) => {
+            const isFilled = star <= currentRating;
+            return `
+              <button
+                type="button"
+                role="radio"
+                aria-checked="${currentRating === star ? 'true' : 'false'}"
+                class="star-btn ${isFilled ? 'is-filled' : ''}"
+                data-rate-dish="${escapeHtml(dishId)}"
+                data-rate-value="${star}"
+                aria-label="給予 ${star} 星評分"
+                title="${star} 星"
+              >
+                ${renderStarSvg(isFilled)}
+              </button>`;
+          })
+          .join('')}
+      </div>
+      <span class="rating-value-text" data-rating-text="${escapeHtml(dishId)}">${ratingText}</span>
+    </div>`;
+}
+
+function getDrawerStatsText() {
+  const total = state.savedItems.length;
+  const rated = state.savedItems.filter((item) => item.rating > 0);
+  if (rated.length === 0) {
+    return `共收藏 ${total} 道料理 · 尚未評分`;
+  }
+  const avg = (rated.reduce((sum, item) => sum + item.rating, 0) / rated.length).toFixed(1);
+  return `共收藏 ${total} 道 · 已評分 ${rated.length} 道 · 平均 ${avg} 星`;
+}
+
+function updateDrawerSummaryStats() {
+  const statsEl = document.getElementById('drawer-stats-bar');
+  if (statsEl) {
+    statsEl.textContent = getDrawerStatsText();
+  }
+}
+
+function computeDrawerAnalytics() {
+  const total = state.savedItems.length;
+  const ratedItems = state.savedItems.filter((item) => item.rating > 0);
+  const ratedCount = ratedItems.length;
+  const unratedCount = total - ratedCount;
+  const ratedPct = total > 0 ? Math.round((ratedCount / total) * 100) : 0;
+  const avg =
+    ratedCount > 0
+      ? (ratedItems.reduce((sum, item) => sum + item.rating, 0) / ratedCount).toFixed(1)
+      : null;
+
+  const breakdown = [5, 4, 3, 2, 1, 0].map((ratingValue) => {
+    const count = state.savedItems.filter((item) => item.rating === ratingValue).length;
+    const pct = total > 0 ? Math.round((count / total) * 100) : 0;
+    return {
+      rating: ratingValue,
+      label: ratingValue === 0 ? '未評' : `${ratingValue} 星`,
+      count,
+      pct
+    };
+  });
+
+  return { total, ratedCount, unratedCount, ratedPct, avg, breakdown };
+}
+
+function renderDrawerAnalyticsInner() {
+  const stats = computeDrawerAnalytics();
+  const radius = 28;
+  const circumference = 2 * Math.PI * radius;
+  const dashOffset = circumference - (stats.ratedPct / 100) * circumference;
+
+  return `
+    <div class="analytics-header">
+      <h3 class="analytics-title">品嚐進度與星級統計</h3>
+      <span class="analytics-avg">${stats.avg ? `平均 ${stats.avg} ★` : '尚無評分'}</span>
+    </div>
+
+    <div class="analytics-overview">
+      <div class="donut-wrap" role="img" aria-label="已品嚐評分比例 ${stats.ratedPct}%（${stats.ratedCount} / ${stats.total} 道）">
+        <svg class="donut-svg" viewBox="0 0 72 72" width="72" height="72" aria-hidden="true">
+          <circle class="donut-track" cx="36" cy="36" r="${radius}" />
+          <circle
+            class="donut-progress"
+            cx="36"
+            cy="36"
+            r="${radius}"
+            stroke-dasharray="${circumference.toFixed(2)}"
+            stroke-dashoffset="${dashOffset.toFixed(2)}"
+          />
+        </svg>
+        <span class="donut-center-label">${stats.ratedPct}%</span>
+      </div>
+
+      <div class="analytics-kpis">
+        <div class="analytics-kpi-row">
+          <span class="kpi-dot kpi-dot-rated" aria-hidden="true"></span>
+          <span>已品嚐評分</span>
+          <strong class="kpi-num">${stats.ratedCount} 道（${stats.ratedPct}%）</strong>
+        </div>
+        <div class="analytics-kpi-row">
+          <span class="kpi-dot kpi-dot-unrated" aria-hidden="true"></span>
+          <span>待品嚐料理</span>
+          <strong class="kpi-num">${stats.unratedCount} 道（${stats.total > 0 ? 100 - stats.ratedPct : 0}%）</strong>
+        </div>
+      </div>
+    </div>
+
+    <div class="rating-chart-bars" role="group" aria-label="各星級料理數量與比例分佈">
+      ${stats.breakdown
+        .map((row) => {
+          const isSelected = String(state.drawerRatingFilter) === String(row.rating);
+          return `
+            <button
+              type="button"
+              class="chart-bar-row ${isSelected ? 'is-active' : ''}"
+              data-drawer-rating-filter="${row.rating}"
+              aria-pressed="${isSelected ? 'true' : 'false'}"
+              title="篩選「${row.label}」料理"
+            >
+              <span class="chart-bar-label">${escapeHtml(row.label)}</span>
+              <span class="chart-bar-track" aria-hidden="true">
+                <span
+                  class="chart-bar-fill ${row.rating === 0 ? 'is-unrated' : ''}"
+                  style="width: ${row.pct}%;"
+                ></span>
+              </span>
+              <span class="chart-bar-meta">${row.count} 道 · ${row.pct}%</span>
+            </button>`;
+        })
+        .join('')}
+    </div>
+    ${
+      state.drawerRatingFilter !== 'all'
+        ? `<div class="chart-filter-notice">
+             <span>目前僅顯示「${state.drawerRatingFilter === '0' ? '尚未評分' : `${escapeHtml(state.drawerRatingFilter)} 星`}」料理</span>
+             <button type="button" class="chart-reset-link" data-drawer-rating-filter="all">顯示全部</button>
+           </div>`
+        : ''
+    }`;
+}
+
+function updateDrawerAnalyticsPanel() {
+  const panel = document.getElementById('drawer-analytics-panel');
+  if (panel) {
+    panel.innerHTML = renderDrawerAnalyticsInner();
+  }
+}
+
+function getFilteredDrawerItems() {
+  if (state.drawerRatingFilter === 'all') {
+    return state.savedItems;
+  }
+  const target = Number(state.drawerRatingFilter);
+  return state.savedItems.filter((item) => item.rating === target);
+}
+
+function renderDrawerSavedListMarkup() {
+  const visibleItems = getFilteredDrawerItems();
+  if (visibleItems.length === 0) {
+    return `
+      <div class="empty-state" style="padding: 1.75rem 1rem;">
+        <p style="margin: 0 0 0.75rem; font-size: 0.9rem; color: var(--text-secondary);">此星級分類目前沒有收藏的料理。</p>
+        <button type="button" class="btn-secondary" data-drawer-rating-filter="all">顯示全部收藏</button>
       </div>`;
-    return;
   }
 
-  drawerBody.innerHTML = state.savedItems
+  return visibleItems
     .map((saved) => {
       const dish = DISHES.find((d) => d.id === saved.id);
       if (!dish) return '';
       return `
         <div class="saved-item">
           <div class="saved-item-top">
-            <div>
-              <div class="meta-line">
-                <span>${escapeHtml(dish.regionName)}</span>
-                <span aria-hidden="true">·</span>
-                <span>${escapeHtml(dish.priceRange)}</span>
+            <div class="saved-item-lead">
+              <a href="#/dish/${escapeHtml(dish.id)}" class="saved-item-thumb" data-drawer-nav aria-label="查看 ${escapeHtml(dish.name)} 詳情">
+                ${renderDishImageMarkup(dish)}
+              </a>
+              <div>
+                <div class="meta-line">
+                  <span>${escapeHtml(dish.regionName)}</span>
+                  <span aria-hidden="true">·</span>
+                  <span>${escapeHtml(dish.priceRange)}</span>
+                </div>
+                <h3 class="saved-item-title">
+                  <a href="#/dish/${escapeHtml(dish.id)}" data-drawer-nav>${escapeHtml(dish.name)}（${escapeHtml(dish.hangul)}）</a>
+                </h3>
               </div>
-              <h3 class="saved-item-title">
-                <a href="#/dish/${escapeHtml(dish.id)}" data-drawer-nav>${escapeHtml(dish.name)}（${escapeHtml(dish.hangul)}）</a>
-              </h3>
             </div>
             <button
               type="button"
@@ -760,16 +1081,67 @@ function renderDrawerContent() {
               移除
             </button>
           </div>
+
+          ${renderStarRatingControl(dish.id, saved.rating, dish.name)}
+
+          <label class="saved-field-label" for="drawer-note-${escapeHtml(dish.id)}">品嚐心得筆記</label>
           <textarea
+            id="drawer-note-${escapeHtml(dish.id)}"
             class="saved-note-input"
             rows="2"
-            placeholder="寫下想去的店家名稱或旅遊備註..."
+            placeholder="記錄實際品嚐口感、推薦店家或旅遊備註..."
             data-note-dish="${escapeHtml(dish.id)}"
-            aria-label="${escapeHtml(dish.name)} 個人備註"
+            aria-label="${escapeHtml(dish.name)} 品嚐心得筆記"
           >${escapeHtml(saved.note || '')}</textarea>
         </div>`;
     })
     .join('');
+}
+
+function syncRatingWidgetsInDOM(dishId) {
+  const saved = getSavedItem(dishId);
+  const rating = saved ? saved.rating : 0;
+  const ratingText = rating > 0 ? `${rating} / 5 星` : '尚未評分';
+
+  document.querySelectorAll(`[data-rating-widget="${dishId}"]`).forEach((widget) => {
+    widget.querySelectorAll('[data-rate-dish]').forEach((btn) => {
+      const value = Number(btn.getAttribute('data-rate-value'));
+      const filled = value <= rating;
+      btn.classList.toggle('is-filled', filled);
+      btn.setAttribute('aria-checked', rating === value ? 'true' : 'false');
+      btn.innerHTML = renderStarSvg(filled);
+    });
+    const textEl = widget.querySelector('[data-rating-text]');
+    if (textEl) {
+      textEl.textContent = ratingText;
+    }
+  });
+}
+
+function renderDrawerContent() {
+  if (!drawerBody) return;
+
+  if (state.savedItems.length === 0) {
+    state.drawerRatingFilter = 'all';
+    drawerBody.innerHTML = `
+      <div class="empty-state" style="padding: 2.5rem 1.25rem;">
+        <p style="margin: 0 0 0.75rem; font-weight: 500;">目前尚未收藏任何料理</p>
+        <p style="margin: 0 0 1.25rem; font-size: 0.875rem; color: var(--text-secondary);">
+          瀏覽美食圖鑑並點擊「加入清單」，即可建立您的韓國旅遊必吃行程與品嚐筆記。
+        </p>
+        <a href="#/dishes" id="drawer-browse-link" class="btn-primary">前往探索美食</a>
+      </div>`;
+    return;
+  }
+
+  drawerBody.innerHTML = `
+    <div id="drawer-stats-bar" class="drawer-stats-bar">${escapeHtml(getDrawerStatsText())}</div>
+    <section id="drawer-analytics-panel" class="drawer-analytics-panel" aria-label="個人評分資料視覺化統計">
+      ${renderDrawerAnalyticsInner()}
+    </section>
+    <div id="drawer-saved-list">
+      ${renderDrawerSavedListMarkup()}
+    </div>`;
 }
 
 function openDrawer() {
@@ -880,7 +1252,36 @@ function wireViewInteractions() {
   if (searchInput) {
     searchInput.addEventListener('input', (e) => {
       state.searchQuery = e.target.value;
-      updateDishesResultsOnly();
+      updateDishesViewState();
+    });
+
+    searchInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && state.searchQuery) {
+        e.preventDefault();
+        state.searchQuery = '';
+        searchInput.value = '';
+        updateDishesViewState();
+      }
+    });
+  }
+
+  const clearSearchBtn = document.getElementById('clear-search-btn');
+  if (clearSearchBtn) {
+    clearSearchBtn.addEventListener('click', () => {
+      state.searchQuery = '';
+      if (searchInput) {
+        searchInput.value = '';
+        searchInput.focus();
+      }
+      updateDishesViewState();
+    });
+  }
+
+  const regionSelect = document.getElementById('region-filter-select');
+  if (regionSelect) {
+    regionSelect.addEventListener('change', (e) => {
+      state.selectedFilterRegion = e.target.value;
+      updateDishesViewState();
     });
   }
 
@@ -888,31 +1289,53 @@ function wireViewInteractions() {
   if (spiceSelect) {
     spiceSelect.addEventListener('change', (e) => {
       state.selectedSpice = e.target.value;
-      renderCurrentRoute();
+      updateDishesViewState();
     });
   }
 }
 
-function updateDishesResultsOnly() {
+function updateDishesViewState() {
   const container = document.getElementById('dishes-results-container');
-  const summaryEl = document.querySelector('.results-summary span');
+  const summaryEl = document.getElementById('dishes-results-summary');
+  const clearSearchBtn = document.getElementById('clear-search-btn');
+  const searchInput = document.getElementById('dish-search-input');
+  const regionSelect = document.getElementById('region-filter-select');
+  const spiceSelect = document.getElementById('spice-filter-select');
   if (!container) return;
 
   const filtered = getFilteredDishes();
-  if (summaryEl) {
-    summaryEl.textContent = `符合條件：共 ${filtered.length} 道料理`;
+  const counts = getCategoryCounts();
+
+  document.querySelectorAll('[data-filter-category]').forEach((tabBtn) => {
+    const catId = tabBtn.getAttribute('data-filter-category');
+    const isActive = state.selectedCategory === catId;
+    tabBtn.classList.toggle('is-active', isActive);
+    tabBtn.setAttribute('aria-selected', isActive ? 'true' : 'false');
+    const countSpan = tabBtn.querySelector('[data-category-count]');
+    if (countSpan) {
+      countSpan.textContent = String(counts[catId] ?? 0);
+    }
+  });
+
+  if (searchInput && searchInput.value !== state.searchQuery) {
+    searchInput.value = state.searchQuery;
+  }
+  if (clearSearchBtn) {
+    clearSearchBtn.hidden = state.searchQuery.length === 0;
+  }
+  if (regionSelect && regionSelect.value !== state.selectedFilterRegion) {
+    regionSelect.value = state.selectedFilterRegion;
+  }
+  if (spiceSelect && spiceSelect.value !== state.selectedSpice) {
+    spiceSelect.value = state.selectedSpice;
   }
 
-  if (filtered.length === 0) {
-    container.innerHTML = `
-      <div class="empty-state">
-        <p class="hero-lead" style="margin: 0 auto 1.25rem;">沒有找到符合目前條件的韓國料理。</p>
-        <button type="button" id="empty-reset-btn" class="btn-secondary">顯示全部料理</button>
-      </div>`;
-  } else {
-    container.innerHTML = `<div class="dish-grid">${filtered.map(renderDishCard).join('')}</div>`;
-    attachBrokenImageFallbacks();
+  if (summaryEl) {
+    summaryEl.innerHTML = renderResultsSummaryMarkup(filtered.length);
   }
+
+  container.innerHTML = renderDishesResultsMarkup(filtered);
+  attachBrokenImageFallbacks();
 }
 
 // Delegated click handlers inside main SPA container
@@ -934,7 +1357,7 @@ appView.addEventListener('click', (e) => {
   const catBtn = e.target.closest('[data-filter-category]');
   if (catBtn) {
     state.selectedCategory = catBtn.getAttribute('data-filter-category');
-    renderCurrentRoute();
+    updateDishesViewState();
     return;
   }
 
@@ -942,8 +1365,9 @@ appView.addEventListener('click', (e) => {
   if (resetBtn) {
     state.selectedCategory = 'all';
     state.selectedSpice = 'all';
+    state.selectedFilterRegion = 'all';
     state.searchQuery = '';
-    renderCurrentRoute();
+    updateDishesViewState();
     return;
   }
 
@@ -951,11 +1375,54 @@ appView.addEventListener('click', (e) => {
   if (regionTrigger) {
     state.selectedRegionId = regionTrigger.getAttribute('data-select-region');
     renderCurrentRoute();
+    return;
+  }
+
+  const detailStarBtn = e.target.closest('[data-rate-dish]');
+  if (detailStarBtn) {
+    updateSavedRating(
+      detailStarBtn.getAttribute('data-rate-dish'),
+      detailStarBtn.getAttribute('data-rate-value')
+    );
+  }
+});
+
+appView.addEventListener('input', (e) => {
+  const noteInput = e.target.closest('[data-note-dish]');
+  if (noteInput) {
+    updateSavedNote(noteInput.getAttribute('data-note-dish'), noteInput.value);
   }
 });
 
 // Drawer interactions
 drawerBody.addEventListener('click', (e) => {
+  const filterBtn = e.target.closest('[data-drawer-rating-filter]');
+  if (filterBtn) {
+    const nextFilter = filterBtn.getAttribute('data-drawer-rating-filter');
+    state.drawerRatingFilter = state.drawerRatingFilter === nextFilter ? 'all' : nextFilter;
+    updateDrawerAnalyticsPanel();
+    const listContainer = document.getElementById('drawer-saved-list');
+    if (listContainer) {
+      listContainer.innerHTML = renderDrawerSavedListMarkup();
+    }
+    return;
+  }
+
+  const starBtn = e.target.closest('[data-rate-dish]');
+  if (starBtn) {
+    updateSavedRating(
+      starBtn.getAttribute('data-rate-dish'),
+      starBtn.getAttribute('data-rate-value')
+    );
+    if (state.drawerRatingFilter !== 'all') {
+      const listContainer = document.getElementById('drawer-saved-list');
+      if (listContainer) {
+        listContainer.innerHTML = renderDrawerSavedListMarkup();
+      }
+    }
+    return;
+  }
+
   const removeBtn = e.target.closest('[data-remove-saved]');
   if (removeBtn) {
     toggleSaveDish(removeBtn.getAttribute('data-remove-saved'));
@@ -984,6 +1451,9 @@ clearSavedBtn.addEventListener('click', () => {
   state.savedItems = [];
   persistSavedItems();
   updateSaveButtonsInDOM();
+  if (state.route === 'dish') {
+    renderCurrentRoute();
+  }
   renderDrawerContent();
   showToast('已清空美食清單');
 });
@@ -998,16 +1468,19 @@ copyItineraryBtn.addEventListener('click', async () => {
     .map((saved, index) => {
       const dish = DISHES.find((d) => d.id === saved.id);
       if (!dish) return '';
-      const noteLine = saved.note ? `\n   備註：${saved.note}` : '';
-      return `${index + 1}. ${dish.name}（${dish.hangul}）— ${dish.regionName}｜${dish.priceRange}${noteLine}`;
+      const stars = saved.rating > 0
+        ? `${'★'.repeat(saved.rating)}${'☆'.repeat(5 - saved.rating)} (${saved.rating}/5 星)`
+        : '尚未評分';
+      const noteLine = saved.note.trim() ? `\n   品嚐心得：${saved.note.trim()}` : '';
+      return `${index + 1}. ${dish.name}（${dish.hangul}）— ${dish.regionName}｜${dish.priceRange}\n   個人評分：${stars}${noteLine}`;
     })
     .filter(Boolean);
 
-  const text = `【我的韓國美食清單 — 韓味誌】\n\n${lines.join('\n')}`;
+  const text = `【我的韓國美食清單 — 韓味誌】\n\n${lines.join('\n\n')}`;
 
   try {
     await navigator.clipboard.writeText(text);
-    showToast('已複製美食清單至剪貼簿');
+    showToast('已複製含評分與心得的美食清單');
   } catch {
     showToast('您的瀏覽器環境無法自動複製，請手動選取文字');
   }

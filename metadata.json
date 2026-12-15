@@ -1,0 +1,6 @@
+{
+  "name": "韓味誌 — 韓國飲食文化圖鑑",
+  "description": "以純 HTML、CSS 與 JavaScript 打造的韓國美食文化單頁式圖鑑（SPA），收錄韓國代表性料理、地方風味地圖與個人飲食清單。",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

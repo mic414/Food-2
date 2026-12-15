@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="zh-Hant">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>韓味誌 — 韓國飲食文化圖鑑</title>
+    <meta
+      name="description"
+      content="以純 HTML、CSS 與 JavaScript 打造的韓國美食文化單頁式圖鑑（SPA），收錄韓國代表性料理、地方風味地圖與個人飲食清單。"
+    />
+    <meta property="og:title" content="韓味誌 — 韓國飲食文化圖鑑" />
+    <meta
+      property="og:description"
+      content="以純 HTML、CSS 與 JavaScript 打造的韓國美食文化單頁式圖鑑（SPA），收錄韓國代表性料理、地方風味地圖與個人飲食清單。"
+    />
+    <meta property="og:type" content="website" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,500;0,600;1,500&family=JetBrains+Mono:wght@400;500&family=Noto+Sans+TC:wght@400;500;700&family=Noto+Serif+TC:wght@500;700&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="./css/style.css" />
+  </head>
+  <body>
+    <a class="skip-link" href="#app-view">跳至主要內容</a>
+
+    <header class="site-header">
+      <div class="container header-inner">
+        <a href="#/" class="brand-wordmark" data-route="home">韓味誌</a>
+
+        <nav class="primary-nav" aria-label="主要導覽">
+          <a href="#/" class="nav-link" data-nav="home">總覽</a>
+          <a href="#/dishes" class="nav-link" data-nav="dishes">美食圖鑑</a>
+          <a href="#/regions" class="nav-link" data-nav="regions">地區風味</a>
+          <a href="#/notes" class="nav-link" data-nav="notes">飲食隨筆</a>
+        </nav>
+
+        <div class="header-actions">
+          <button
+            type="button"
+            id="open-drawer-btn"
+            class="btn-primary header-cta"
+            aria-controls="tasting-drawer"
+            aria-expanded="false"
+          >
+            <span>我的清單</span>
+            <span class="cta-count" id="saved-count-badge">0</span>
+          </button>
+
+          <button
+            type="button"
+            id="mobile-menu-btn"
+            class="mobile-menu-toggle"
+            aria-label="開啟導覽選單"
+            aria-controls="mobile-nav-panel"
+            aria-expanded="false"
+          >
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" aria-hidden="true">
+              <line x1="3" y1="7" x2="21" y2="7"></line>
+              <line x1="3" y1="12" x2="21" y2="12"></line>
+              <line x1="3" y1="17" x2="21" y2="17"></line>
+            </svg>
+          </button>
+        </div>
+      </div>
+
+      <div id="mobile-nav-panel" class="mobile-nav-panel" hidden>
+        <nav class="container mobile-nav-list" aria-label="行動版導覽">
+          <a href="#/" class="mobile-nav-link" data-nav="home">總覽</a>
+          <a href="#/dishes" class="mobile-nav-link" data-nav="dishes">美食圖鑑</a>
+          <a href="#/regions" class="mobile-nav-link" data-nav="regions">地區風味</a>
+          <a href="#/notes" class="mobile-nav-link" data-nav="notes">飲食隨筆</a>
+        </nav>
+      </div>
+    </header>
+
+    <main id="app-view" class="app-main" tabindex="-1" aria-live="polite"></main>
+
+    <footer class="site-footer">
+      <div class="container footer-inner">
+        <div class="footer-brand">
+          <p class="footer-title">韓味誌 — 韓國飲食文化圖鑑</p>
+          <p class="footer-desc">
+            以發酵醬缸、炭火直烤與時令山野為脈絡，紀錄朝鮮半島各地餐桌上的日常風味與飲食禮俗。
+          </p>
+        </div>
+        <div class="footer-links-group">
+          <div class="footer-col">
+            <h2 class="footer-heading">圖鑑分類</h2>
+            <ul class="footer-list">
+              <li><a href="#/dishes">全部收錄料理</a></li>
+              <li><a href="#/regions">五大地方風味</a></li>
+              <li><a href="#/notes">發酵與餐桌隨筆</a></li>
+            </ul>
+          </div>
+          <div class="footer-col">
+            <h2 class="footer-heading">個人紀錄</h2>
+            <ul class="footer-list">
+              <li><button type="button" class="footer-text-btn" id="footer-open-drawer">開啟我的美食清單</button></li>
+              <li><a href="#/dish/bibimbap">全州石鍋拌飯</a></li>
+              <li><a href="#/dish/samgyeopsal">炭烤厚切五花肉</a></li>
+            </ul>
+          </div>
+        </div>
+      </div>
+      <div class="container footer-bottom">
+        <span>韓味誌 · 純靜態單頁式應用（HTML / CSS / JavaScript）</span>
+        <span>資料儲存於瀏覽器本機空間</span>
+      </div>
+    </footer>
+
+    <div id="drawer-backdrop" class="drawer-backdrop" hidden></div>
+
+    <aside
+      id="tasting-drawer"
+      class="tasting-drawer"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="drawer-title"
+      hidden
+    >
+      <div class="drawer-header">
+        <div>
+          <p class="drawer-kicker">個人飲食行程表</p>
+          <h2 id="drawer-title" class="drawer-title">我的韓國美食清單</h2>
+        </div>
+        <button type="button" id="close-drawer-btn" class="icon-btn" aria-label="關閉清單視窗">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" aria-hidden="true">
+            <line x1="18" y1="6" x2="6" y2="18"></line>
+            <line x1="6" y1="6" x2="18" y2="18"></line>
+          </svg>
+        </button>
+      </div>
+
+      <div id="drawer-body" class="drawer-body"></div>
+
+      <div class="drawer-footer">
+        <button type="button" id="copy-itinerary-btn" class="btn-secondary">複製清單文字</button>
+        <button type="button" id="clear-saved-btn" class="btn-ghost">清空清單</button>
+      </div>
+    </aside>
+
+    <div id="toast-region" class="toast-region" role="status" aria-live="polite"></div>
+
+    <script type="module" src="./js/app.js"></script>
+  </body>
+</html>

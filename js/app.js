@@ -2,8 +2,16 @@ import { CATEGORIES, CULTURAL_ESSAYS, DISHES, REGIONS, SPICE_LEVELS } from './da
 import { KoreanAmbientAudio, getTrackForDish } from './audio.js';
 import { DISH_DETAILS } from './dish_details.js';
 import { getGoogleTranslateUrl, getHtmlLang, loadSavedLang, saveLang, t } from './i18n.js';
+import {
+  QUIZ_QUESTIONS,
+  clearSavedQuizResult,
+  computeQuizResults,
+  loadSavedQuizResult,
+  saveQuizResult
+} from './quiz.js';
 
 const STORAGE_KEY = 'hansik_archive_saved_v1';
+const initialQuiz = loadSavedQuizResult();
 
 const state = {
   lang: loadSavedLang(),
@@ -17,7 +25,10 @@ const state = {
   drawerRatingFilter: 'all',
   savedItems: loadSavedItems(),
   drawerOpen: false,
-  speakingMode: null
+  speakingMode: null,
+  quizAnswers: initialQuiz ? { ...initialQuiz.answers } : {},
+  quizStep: initialQuiz ? QUIZ_QUESTIONS.length : 0,
+  quizFromStorage: Boolean(initialQuiz)
 };
 
 function tr(key, vars = {}) {
@@ -463,6 +474,19 @@ function renderHomeView() {
               </article>`
               )
               .join('')}
+          </div>
+        </div>
+      </section>
+
+      <section class="section-block">
+        <div class="container">
+          <div class="quiz-invite-banner">
+            <div class="quiz-invite-copy">
+              <p class="editorial-kicker">${escapeHtml(tr('quizBannerKicker'))}</p>
+              <h2 class="quiz-invite-title">${escapeHtml(tr('quizBannerTitle'))}</h2>
+              <p class="quiz-invite-desc">${escapeHtml(tr('quizBannerDesc'))}</p>
+            </div>
+            <a href="#/quiz" class="btn-primary">${escapeHtml(tr('quizBannerCta'))}</a>
           </div>
         </div>
       </section>
@@ -1598,6 +1622,9 @@ function parseHashRoute() {
   } else if (clean === '/notes') {
     state.route = 'notes';
     state.dishId = null;
+  } else if (clean === '/quiz') {
+    state.route = 'quiz';
+    state.dishId = null;
   } else {
     state.route = 'home';
     state.dishId = null;
@@ -1747,12 +1774,182 @@ function speakDish(dishId, mode) {
   window.speechSynthesis.speak(utterance);
 }
 
+function renderQuizView() {
+  const total = QUIZ_QUESTIONS.length;
+  const isFinished = state.quizStep >= total;
+
+  if (!isFinished) {
+    const q = QUIZ_QUESTIONS[state.quizStep];
+    const currentAnswer = state.quizAnswers[q.id] || null;
+    const progressPct = Math.round(((state.quizStep + 1) / total) * 100);
+
+    return `
+      <div class="view-fade-in">
+        <section class="page-banner">
+          <div class="container">
+            <p class="editorial-kicker">${escapeHtml(tr('quizKicker'))}</p>
+            <h1 class="page-title">${escapeHtml(tr('quizTitle'))}</h1>
+            <p class="page-lead">${escapeHtml(tr('quizLead'))}</p>
+          </div>
+        </section>
+
+        <section class="container">
+          <div class="quiz-shell">
+            <div class="quiz-progress-head">
+              <span class="quiz-step-counter">${escapeHtml(tr('quizStepLabel', { n: state.quizStep + 1, total }))}</span>
+              <span class="quiz-step-pct">${progressPct}%</span>
+            </div>
+            <div class="quiz-progress-track" aria-hidden="true">
+              <div class="quiz-progress-fill" style="width: ${progressPct}%;"></div>
+            </div>
+
+            <div class="quiz-card">
+              <h2 class="quiz-question-title">${escapeHtml(getLocalized(q.prompt))}</h2>
+              <div class="quiz-options-grid" role="group" aria-label="${escapeHtml(getLocalized(q.prompt))}">
+                ${q.options
+                  .map(
+                    (opt, idx) => `
+                  <button
+                    type="button"
+                    class="quiz-option-btn ${currentAnswer === opt.id ? 'is-selected' : ''}"
+                    data-quiz-option="${escapeHtml(opt.id)}"
+                    data-quiz-qid="${escapeHtml(q.id)}"
+                    aria-pressed="${currentAnswer === opt.id ? 'true' : 'false'}"
+                  >
+                    <span class="quiz-option-index">${String.fromCharCode(65 + idx)}</span>
+                    <span class="quiz-option-label">${escapeHtml(getLocalized(opt.label))}</span>
+                  </button>`
+                  )
+                  .join('')}
+              </div>
+
+              <div class="quiz-nav-bar">
+                <button
+                  type="button"
+                  id="quiz-prev-btn"
+                  class="btn-secondary"
+                  ${state.quizStep === 0 ? 'disabled' : ''}
+                >
+                  ${escapeHtml(tr('quizPrevBtn'))}
+                </button>
+                <button type="button" id="quiz-restart-btn" class="btn-ghost">
+                  ${escapeHtml(tr('quizRestartBtn'))}
+                </button>
+              </div>
+            </div>
+          </div>
+        </section>
+      </div>`;
+  }
+
+  const result = computeQuizResults(state.quizAnswers, DISHES);
+  const top = result.top3[0];
+  const runners = result.top3.slice(1);
+  const topName = getDishDisplayName(top.dish);
+  const topDesc = getDishExplanation(top.dish);
+  const topTrack = getTrackForDish(top.dish.id);
+
+  return `
+    <div class="view-fade-in">
+      <section class="page-banner">
+        <div class="container">
+          <p class="editorial-kicker">${escapeHtml(tr('quizResultKicker'))}</p>
+          <h1 class="page-title">${escapeHtml(getLocalized(result.persona.title))}</h1>
+          <p class="page-lead">${escapeHtml(getLocalized(result.persona.desc))}</p>
+        </div>
+      </section>
+
+      <section class="container">
+        <div class="quiz-shell is-result">
+          ${
+            state.quizFromStorage
+              ? `<p class="quiz-saved-hint">${escapeHtml(tr('quizPreviousHint'))}</p>`
+              : ''
+          }
+
+          <article class="quiz-top-card">
+            <div class="quiz-top-media">
+              ${renderDishImageMarkup(top.dish, true)}
+            </div>
+            <div class="quiz-top-body">
+              <div class="meta-line">
+                <span>${escapeHtml(tr('quizTopPick'))}</span>
+                <span aria-hidden="true">·</span>
+                <span class="quiz-match-score">${escapeHtml(tr('quizMatchLabel'))} ${top.matchPct}%</span>
+              </div>
+              <h2 class="quiz-top-title">${escapeHtml(topName)}</h2>
+              <p class="quiz-top-hangul">${escapeHtml(top.dish.hangul)} · ${escapeHtml(top.dish.regionName)}</p>
+              <p class="quiz-top-desc">${escapeHtml(topDesc)}</p>
+              <p class="quiz-why-note">${escapeHtml(tr('quizWhyMatch'))}</p>
+              <p class="quiz-track-note">${escapeHtml(tr('trackPrefix'))}：${escapeHtml(topTrack.title)}</p>
+              <div class="quiz-result-actions">
+                <a href="#/dish/${escapeHtml(top.dish.id)}" class="btn-primary">${escapeHtml(tr('quizViewGuide'))}</a>
+                ${renderSaveButton(top.dish.id)}
+                <button
+                  type="button"
+                  class="btn-secondary"
+                  data-play-dish-music="${escapeHtml(top.dish.id)}"
+                >
+                  <span>${ambientAudio.isPlaying && ambientAudio.currentTrackId === top.dish.id ? escapeHtml(tr('pauseDishMusic')) : escapeHtml(tr('quizPlayMusic'))}</span>
+                </button>
+              </div>
+            </div>
+          </article>
+
+          <div class="quiz-runners-section">
+            <h3 class="quiz-runners-heading">${escapeHtml(tr('quizRunnerUps'))}</h3>
+            <div class="quiz-runners-grid">
+              ${runners
+                .map(
+                  (entry, idx) => `
+                <article class="quiz-runner-card">
+                  <a href="#/dish/${escapeHtml(entry.dish.id)}" class="quiz-runner-thumb" aria-label="${escapeHtml(getDishDisplayName(entry.dish))}">
+                    ${renderDishImageMarkup(entry.dish)}
+                  </a>
+                  <div class="quiz-runner-body">
+                    <div class="meta-line">
+                      <span>#${idx + 2}</span>
+                      <span aria-hidden="true">·</span>
+                      <span>${escapeHtml(tr('quizMatchLabel'))} ${entry.matchPct}%</span>
+                      <span aria-hidden="true">·</span>
+                      <span>${escapeHtml(getCategoryLabel(entry.dish.category))}</span>
+                    </div>
+                    <h4 class="quiz-runner-title">
+                      <a href="#/dish/${escapeHtml(entry.dish.id)}">${escapeHtml(getDishDisplayName(entry.dish))}</a>
+                    </h4>
+                    <span class="dish-hangul">${escapeHtml(entry.dish.hangul)}</span>
+                    <div class="quiz-runner-actions">
+                      <a href="#/dish/${escapeHtml(entry.dish.id)}" class="card-detail-link">${escapeHtml(tr('readDetails'))}</a>
+                      ${renderSaveButton(entry.dish.id)}
+                    </div>
+                  </div>
+                </article>`
+                )
+                .join('')}
+            </div>
+          </div>
+
+          <div class="quiz-bottom-bar">
+            <button type="button" id="quiz-copy-btn" class="btn-secondary">${escapeHtml(tr('quizCopyResult'))}</button>
+            <button type="button" id="quiz-restart-btn" class="btn-ghost">${escapeHtml(tr('quizRetakeBtn'))}</button>
+          </div>
+        </div>
+      </section>
+    </div>`;
+}
+
 function renderCurrentRoute({ autoPlayAudio = false } = {}) {
   stopSpeechNarration();
   parseHashRoute();
   syncNavActiveState();
 
-  const targetTrackId = state.route === 'dish' && state.dishId ? state.dishId : 'home';
+  let targetTrackId = 'home';
+  if (state.route === 'dish' && state.dishId) {
+    targetTrackId = state.dishId;
+  } else if (state.route === 'quiz' && state.quizStep >= QUIZ_QUESTIONS.length) {
+    const res = computeQuizResults(state.quizAnswers, DISHES);
+    if (res.top3[0]?.dish?.id) targetTrackId = res.top3[0].dish.id;
+  }
   ambientAudio.setTrack(targetTrackId, { autoPlay: autoPlayAudio });
 
   let html = '';
@@ -1762,6 +1959,8 @@ function renderCurrentRoute({ autoPlayAudio = false } = {}) {
     html = renderRegionsView();
   } else if (state.route === 'notes') {
     html = renderNotesView();
+  } else if (state.route === 'quiz') {
+    html = renderQuizView();
   } else if (state.route === 'dish') {
     html = renderDishDetailView(state.dishId);
   } else {
@@ -1984,10 +2183,70 @@ appView.addEventListener('click', (e) => {
     return;
   }
 
+  const quizOptBtn = e.target.closest('[data-quiz-option]');
+  if (quizOptBtn) {
+    const qid = quizOptBtn.getAttribute('data-quiz-qid');
+    const optId = quizOptBtn.getAttribute('data-quiz-option');
+    if (qid && optId) {
+      state.quizAnswers[qid] = optId;
+      state.quizFromStorage = false;
+      state.quizStep += 1;
+      if (state.quizStep >= QUIZ_QUESTIONS.length) {
+        saveQuizResult(state.quizAnswers);
+        const res = computeQuizResults(state.quizAnswers, DISHES);
+        const topId = res.top3[0]?.dish?.id;
+        if (topId) {
+          ambientAudio.setTrack(topId, { autoPlay: true });
+        }
+      }
+      renderCurrentRoute({ autoPlayAudio: ambientAudio.isPlaying });
+    }
+    return;
+  }
+
+  if (e.target.closest('#quiz-prev-btn')) {
+    if (state.quizStep > 0) {
+      state.quizStep -= 1;
+      renderCurrentRoute({ autoPlayAudio: ambientAudio.isPlaying });
+    }
+    return;
+  }
+
+  if (e.target.closest('#quiz-restart-btn')) {
+    state.quizAnswers = {};
+    state.quizStep = 0;
+    state.quizFromStorage = false;
+    clearSavedQuizResult();
+    ambientAudio.setTrack('home', { autoPlay: ambientAudio.isPlaying });
+    renderCurrentRoute({ autoPlayAudio: ambientAudio.isPlaying });
+    return;
+  }
+
+  if (e.target.closest('#quiz-copy-btn')) {
+    const res = computeQuizResults(state.quizAnswers, DISHES);
+    const lines = res.top3.map(
+      (entry, i) => `${i + 1}. ${getDishDisplayName(entry.dish)} (${entry.dish.hangul}) — ${entry.matchPct}%`
+    );
+    const text = `【${tr('quizTitle')} — ${tr('brand')}】\n${getLocalized(resultPersonaTitle(res))}\n${getLocalized(res.persona.desc)}\n\n${lines.join('\n')}`;
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(
+        () => showToast(tr('quizCopiedToast')),
+        () => showToast(tr('copyFailToast'))
+      );
+    } else {
+      showToast(tr('copyFailToast'));
+    }
+    return;
+  }
+
   if (e.target.closest('#stop-speech-btn')) {
     stopSpeechNarration();
   }
 });
+
+function resultPersonaTitle(res) {
+  return res && res.persona ? res.persona.title : '';
+}
 
 appView.addEventListener('input', (e) => {
   const noteInput = e.target.closest('[data-note-dish]');
@@ -2153,7 +2412,7 @@ document.querySelectorAll('.site-header a, .site-footer a').forEach((link) => {
     if (href.startsWith('#/dish/')) {
       const targetId = decodeURIComponent(href.replace(/^#\/dish\//, ''));
       ambientAudio.setTrack(targetId, { autoPlay: true });
-    } else if (href === '#/' || href === '#/dishes' || href === '#/regions' || href === '#/notes') {
+    } else if (href === '#/' || href === '#/dishes' || href === '#/regions' || href === '#/notes' || href === '#/quiz') {
       ambientAudio.setTrack('home', { autoPlay: true });
     }
   });

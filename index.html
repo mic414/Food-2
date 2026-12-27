@@ -24,20 +24,27 @@
     <link rel="stylesheet" href="./css/style.css" />
   </head>
   <body>
-    <a class="skip-link" href="#app-view">跳至主要內容</a>
+    <a class="skip-link" href="#app-view" data-i18n="skipToMain">跳至主要內容</a>
 
     <header class="site-header">
       <div class="container header-inner">
-        <a href="#/" class="brand-wordmark" data-route="home">韓味誌</a>
+        <a href="#/" class="brand-wordmark" data-route="home" data-i18n="brand">韓味誌</a>
 
         <nav class="primary-nav" aria-label="主要導覽">
-          <a href="#/" class="nav-link" data-nav="home">總覽</a>
-          <a href="#/dishes" class="nav-link" data-nav="dishes">美食圖鑑</a>
-          <a href="#/regions" class="nav-link" data-nav="regions">地區風味</a>
-          <a href="#/notes" class="nav-link" data-nav="notes">飲食隨筆</a>
+          <a href="#/" class="nav-link" data-nav="home" data-i18n="navHome">總覽</a>
+          <a href="#/dishes" class="nav-link" data-nav="dishes" data-i18n="navDishes">美食圖鑑</a>
+          <a href="#/regions" class="nav-link" data-nav="regions" data-i18n="navRegions">地區風味</a>
+          <a href="#/notes" class="nav-link" data-nav="notes" data-i18n="navNotes">飲食隨筆</a>
         </nav>
 
         <div class="header-actions">
+          <select id="lang-select" class="lang-select" aria-label="選擇顯示語言">
+            <option value="zh-TW">繁體中文</option>
+            <option value="en">English</option>
+            <option value="ko">한국어</option>
+            <option value="ja">日本語</option>
+          </select>
+
           <button
             type="button"
             id="open-drawer-btn"
@@ -45,7 +52,7 @@
             aria-controls="tasting-drawer"
             aria-expanded="false"
           >
-            <span>我的清單</span>
+            <span data-i18n="myList">我的清單</span>
             <span class="cta-count" id="saved-count-badge">0</span>
           </button>
 
@@ -68,10 +75,10 @@
 
       <div id="mobile-nav-panel" class="mobile-nav-panel" hidden>
         <nav class="container mobile-nav-list" aria-label="行動版導覽">
-          <a href="#/" class="mobile-nav-link" data-nav="home">總覽</a>
-          <a href="#/dishes" class="mobile-nav-link" data-nav="dishes">美食圖鑑</a>
-          <a href="#/regions" class="mobile-nav-link" data-nav="regions">地區風味</a>
-          <a href="#/notes" class="mobile-nav-link" data-nav="notes">飲食隨筆</a>
+          <a href="#/" class="mobile-nav-link" data-nav="home" data-i18n="navHome">總覽</a>
+          <a href="#/dishes" class="mobile-nav-link" data-nav="dishes" data-i18n="navDishes">美食圖鑑</a>
+          <a href="#/regions" class="mobile-nav-link" data-nav="regions" data-i18n="navRegions">地區風味</a>
+          <a href="#/notes" class="mobile-nav-link" data-nav="notes" data-i18n="navNotes">飲食隨筆</a>
         </nav>
       </div>
     </header>
@@ -81,33 +88,36 @@
     <footer class="site-footer">
       <div class="container footer-inner">
         <div class="footer-brand">
-          <p class="footer-title">韓味誌 — 韓國飲食文化圖鑑</p>
-          <p class="footer-desc">
+          <p class="footer-title" data-i18n="siteTitle">韓味誌 — 韓國飲食文化圖鑑</p>
+          <p class="footer-desc" data-i18n="siteDesc">
             以發酵醬缸、炭火直烤與時令山野為脈絡，紀錄朝鮮半島各地餐桌上的日常風味與飲食禮俗。
           </p>
+          <a id="google-translate-link" class="footer-translate-link" href="https://translate.google.com/" target="_blank" rel="noopener noreferrer" data-i18n="moreTranslate">
+            更多語言（Google 翻譯）
+          </a>
         </div>
         <div class="footer-links-group">
           <div class="footer-col">
-            <h2 class="footer-heading">圖鑑分類</h2>
+            <h2 class="footer-heading" data-i18n="footerColCatalog">圖鑑分類</h2>
             <ul class="footer-list">
-              <li><a href="#/dishes">全部收錄料理</a></li>
-              <li><a href="#/regions">五大地方風味</a></li>
-              <li><a href="#/notes">發酵與餐桌隨筆</a></li>
+              <li><a href="#/dishes" data-i18n="footerAllDishes">全部收錄料理</a></li>
+              <li><a href="#/regions" data-i18n="footerFiveRegions">五大地方風味</a></li>
+              <li><a href="#/notes" data-i18n="footerEssays">發酵與餐桌隨筆</a></li>
             </ul>
           </div>
           <div class="footer-col">
-            <h2 class="footer-heading">個人紀錄</h2>
+            <h2 class="footer-heading" data-i18n="footerColPersonal">個人紀錄</h2>
             <ul class="footer-list">
-              <li><button type="button" class="footer-text-btn" id="footer-open-drawer">開啟我的美食清單</button></li>
-              <li><a href="#/dish/bibimbap">全州石鍋拌飯</a></li>
-              <li><a href="#/dish/samgyeopsal">炭烤厚切五花肉</a></li>
+              <li><button type="button" class="footer-text-btn" id="footer-open-drawer" data-i18n="footerOpenList">開啟我的美食清單</button></li>
+              <li><a href="#/dish/bibimbap">전주 돌솥비빔밥</a></li>
+              <li><a href="#/dish/samgyeopsal">숯불 삼겹살</a></li>
             </ul>
           </div>
         </div>
       </div>
       <div class="container footer-bottom">
-        <span>韓味誌 · 純靜態單頁式應用（HTML / CSS / JavaScript）</span>
-        <span>資料儲存於瀏覽器本機空間</span>
+        <span data-i18n="footerBottomLeft">韓味誌 · 純靜態單頁式應用（HTML / CSS / JavaScript）</span>
+        <span data-i18n="footerBottomRight">資料儲存於瀏覽器本機空間</span>
       </div>
     </footer>
 
@@ -123,8 +133,8 @@
     >
       <div class="drawer-header">
         <div>
-          <p class="drawer-kicker">個人飲食行程表</p>
-          <h2 id="drawer-title" class="drawer-title">我的韓國美食清單</h2>
+          <p class="drawer-kicker" data-i18n="drawerKicker">個人飲食行程表</p>
+          <h2 id="drawer-title" class="drawer-title" data-i18n="drawerTitle">我的韓國美食清單</h2>
         </div>
         <button type="button" id="close-drawer-btn" class="icon-btn" aria-label="關閉清單視窗">
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" aria-hidden="true">
@@ -137,9 +147,42 @@
       <div id="drawer-body" class="drawer-body"></div>
 
       <div class="drawer-footer">
-        <button type="button" id="copy-itinerary-btn" class="btn-secondary">複製清單文字</button>
-        <button type="button" id="clear-saved-btn" class="btn-ghost">清空清單</button>
+        <button type="button" id="copy-itinerary-btn" class="btn-secondary" data-i18n="drawerCopyBtn">複製清單文字</button>
+        <button type="button" id="clear-saved-btn" class="btn-ghost" data-i18n="drawerClearBtn">清空清單</button>
       </div>
+    </aside>
+
+    <aside id="bgm-player" class="bgm-player" aria-label="背景音樂播放控制">
+      <button
+        type="button"
+        id="bgm-toggle-btn"
+        class="bgm-toggle-btn"
+        aria-pressed="false"
+        aria-label="播放朝鮮五聲雅樂背景音樂"
+      >
+        <svg id="bgm-icon-play" width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+          <polygon points="6 4 20 12 6 20 6 4"></polygon>
+        </svg>
+        <svg id="bgm-icon-pause" width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" hidden>
+          <rect x="6" y="4" width="4" height="16"></rect>
+          <rect x="14" y="4" width="4" height="16"></rect>
+        </svg>
+        <span id="bgm-status-label">播放音樂</span>
+      </button>
+      <div class="bgm-track-info">
+        <span id="bgm-track-name" class="bgm-track-name">朝鮮五聲 · 雅樂迎賓</span>
+        <span id="bgm-track-mood" class="bgm-track-mood">主畫面 · 伽倻琴</span>
+      </div>
+      <input
+        type="range"
+        id="bgm-volume-slider"
+        class="bgm-volume-slider"
+        min="0"
+        max="1"
+        step="0.05"
+        value="0.45"
+        aria-label="背景音樂音量"
+      />
     </aside>
 
     <div id="toast-region" class="toast-region" role="status" aria-live="polite"></div>

@@ -1,8 +1,12 @@
 import { CATEGORIES, CULTURAL_ESSAYS, DISHES, REGIONS, SPICE_LEVELS } from './data.js';
+import { KoreanAmbientAudio, getTrackForDish } from './audio.js';
+import { DISH_DETAILS } from './dish_details.js';
+import { getGoogleTranslateUrl, getHtmlLang, loadSavedLang, saveLang, t } from './i18n.js';
 
 const STORAGE_KEY = 'hansik_archive_saved_v1';
 
 const state = {
+  lang: loadSavedLang(),
   route: 'home',
   dishId: null,
   selectedCategory: 'all',
@@ -12,8 +16,45 @@ const state = {
   selectedRegionId: 'seoul',
   drawerRatingFilter: 'all',
   savedItems: loadSavedItems(),
-  drawerOpen: false
+  drawerOpen: false,
+  speakingMode: null
 };
+
+function tr(key, vars = {}) {
+  return t(state.lang, key, vars);
+}
+
+function getLocalized(obj, fallback = '') {
+  if (!obj) return fallback;
+  if (typeof obj === 'string') return obj;
+  return obj[state.lang] || obj['zh-TW'] || obj.en || fallback;
+}
+
+function getDishDetail(dishId) {
+  return DISH_DETAILS[dishId] || null;
+}
+
+function getDishDisplayName(dish) {
+  const detail = getDishDetail(dish.id);
+  if (detail && detail.names) {
+    return getLocalized(detail.names, dish.name);
+  }
+  return dish.name;
+}
+
+function getDishExplanation(dish) {
+  const detail = getDishDetail(dish.id);
+  if (detail && detail.explanations) {
+    return getLocalized(detail.explanations, dish.summary);
+  }
+  return dish.summary;
+}
+
+function getCategoryLabel(catId) {
+  return tr(`cat_${catId}`);
+}
+
+const ambientAudio = new KoreanAmbientAudio();
 
 const appView = document.getElementById('app-view');
 const drawerEl = document.getElementById('tasting-drawer');
@@ -28,8 +69,37 @@ const clearSavedBtn = document.getElementById('clear-saved-btn');
 const mobileMenuBtn = document.getElementById('mobile-menu-btn');
 const mobileNavPanel = document.getElementById('mobile-nav-panel');
 const toastRegion = document.getElementById('toast-region');
+const bgmToggleBtn = document.getElementById('bgm-toggle-btn');
+const bgmStatusLabel = document.getElementById('bgm-status-label');
+const bgmTrackName = document.getElementById('bgm-track-name');
+const bgmTrackMood = document.getElementById('bgm-track-mood');
+const bgmIconPlay = document.getElementById('bgm-icon-play');
+const bgmIconPause = document.getElementById('bgm-icon-pause');
+const bgmVolumeSlider = document.getElementById('bgm-volume-slider');
+const langSelectEl = document.getElementById('lang-select');
+const googleTranslateLink = document.getElementById('google-translate-link');
 
 let toastTimer = null;
+
+function applyStaticTranslations() {
+  document.documentElement.lang = getHtmlLang(state.lang);
+  document.title = tr('siteTitle');
+  if (langSelectEl && langSelectEl.value !== state.lang) {
+    langSelectEl.value = state.lang;
+  }
+  document.querySelectorAll('[data-i18n]').forEach((el) => {
+    const key = el.getAttribute('data-i18n');
+    if (key) {
+      el.textContent = tr(key);
+    }
+  });
+  if (googleTranslateLink) {
+    googleTranslateLink.href = getGoogleTranslateUrl();
+  }
+  if (bgmStatusLabel) {
+    bgmStatusLabel.textContent = ambientAudio.isPlaying ? tr('bgmPause') : tr('bgmPlay');
+  }
+}
 
 function normalizeSavedItem(item) {
   if (!item || typeof item.id !== 'string') return null;
@@ -80,13 +150,13 @@ function toggleSaveDish(dishId) {
 
   if (isDishSaved(dishId)) {
     state.savedItems = state.savedItems.filter((item) => item.id !== dishId);
-    showToast(`已從清單移除「${dish.name}」`);
+    showToast(tr('removedToast', { name: getDishDisplayName(dish) }));
   } else {
     state.savedItems = [
       { id: dishId, rating: 0, note: '', updatedAt: new Date().toISOString() },
       ...state.savedItems
     ];
-    showToast(`已加入「${dish.name}」至美食清單`);
+    showToast(tr('addedToast', { name: getDishDisplayName(dish) }));
   }
 
   persistSavedItems();
@@ -164,10 +234,10 @@ function escapeHtml(str) {
 }
 
 function getSpiceLabel(spice) {
-  if (spice === 0) return '不辣溫潤';
-  if (spice <= 2) return `微辣 (${spice}/5)`;
-  if (spice === 3) return `中辣 (${spice}/5)`;
-  return `辛辣 (${spice}/5)`;
+  if (spice === 0) return tr('spiceBadgeMild');
+  if (spice <= 2) return tr('spiceBadgeLight', { n: spice });
+  if (spice === 3) return tr('spiceBadgeMed', { n: spice });
+  return tr('spiceBadgeHot', { n: spice });
 }
 
 function renderMotifSvg(motif) {
@@ -244,11 +314,13 @@ function renderSaveButton(dishId) {
       data-save-dish="${escapeHtml(dishId)}"
       aria-pressed="${saved ? 'true' : 'false'}"
     >
-      <span>${saved ? '已收藏' : '加入清單'}</span>
+      <span>${saved ? escapeHtml(tr('saveDone')) : escapeHtml(tr('saveAdd'))}</span>
     </button>`;
 }
 
 function renderDishCard(dish) {
+  const displayName = getDishDisplayName(dish);
+  const summaryText = getDishExplanation(dish);
   return `
     <article class="dish-card">
       <div class="dish-card-media" data-open-dish="${escapeHtml(dish.id)}">
@@ -256,7 +328,7 @@ function renderDishCard(dish) {
       </div>
       <div class="dish-card-body">
         <div class="meta-line">
-          <span>${escapeHtml(dish.categoryLabel)}</span>
+          <span>${escapeHtml(getCategoryLabel(dish.category))}</span>
           <span aria-hidden="true">·</span>
           <span>${escapeHtml(dish.regionName)}</span>
           <span aria-hidden="true">·</span>
@@ -264,13 +336,13 @@ function renderDishCard(dish) {
         </div>
         <div class="dish-card-title-row">
           <h3 class="dish-card-title">
-            <a href="#/dish/${escapeHtml(dish.id)}">${escapeHtml(dish.name)}</a>
+            <a href="#/dish/${escapeHtml(dish.id)}">${escapeHtml(displayName)}</a>
           </h3>
           <span class="dish-hangul">${escapeHtml(dish.hangul)}</span>
         </div>
-        <p class="dish-card-summary">${escapeHtml(dish.summary)}</p>
+        <p class="dish-card-summary">${escapeHtml(summaryText)}</p>
         <div class="dish-card-footer">
-          <a href="#/dish/${escapeHtml(dish.id)}" class="card-detail-link">閱讀詳情 &rarr;</a>
+          <a href="#/dish/${escapeHtml(dish.id)}" class="card-detail-link">${escapeHtml(tr('readDetails'))}</a>
           ${renderSaveButton(dish.id)}
         </div>
       </div>
@@ -295,29 +367,27 @@ function renderHomeView() {
         <div class="container hero-grid">
           <div class="hero-copy">
             <div>
-              <p class="editorial-kicker">朝鮮半島飲食文化誌 · 卷一</p>
-              <h1 class="hero-title">跨越朝鮮半島的百年發酵與炭火之味</h1>
-              <p class="hero-lead">
-                從全州石鍋升起的白霧、首爾巷弄炭盤上的焦脆五花，到醬缸台裡歷經四季熟成的紅亮辣醬——收錄十一道代表性韓食的風土脈絡、餐桌禮儀與地方版圖。
-              </p>
+              <p class="editorial-kicker">${escapeHtml(tr('heroKicker'))}</p>
+              <h1 class="hero-title">${escapeHtml(tr('heroTitle'))}</h1>
+              <p class="hero-lead">${escapeHtml(tr('heroLead', { count: DISHES.length }))}</p>
               <div class="hero-actions">
-                <a href="#/dishes" class="btn-primary">探索美食圖鑑</a>
-                <a href="#/regions" class="btn-secondary">瀏覽地區風味地圖</a>
+                <a href="#/dishes" class="btn-primary">${escapeHtml(tr('exploreDishes'))}</a>
+                <a href="#/regions" class="btn-secondary">${escapeHtml(tr('exploreRegions'))}</a>
               </div>
             </div>
 
             <div class="hero-meta-strip">
               <div>
-                <span class="meta-stat-label">收錄料理</span>
-                <span class="meta-stat-value">${DISHES.length} 道</span>
+                <span class="meta-stat-label">${escapeHtml(tr('statDishes'))}</span>
+                <span class="meta-stat-value">${DISHES.length} ${escapeHtml(tr('statDishesUnit'))}</span>
               </div>
               <div>
-                <span class="meta-stat-label">地理區域</span>
-                <span class="meta-stat-value">${REGIONS.length} 大產區</span>
+                <span class="meta-stat-label">${escapeHtml(tr('statRegions'))}</span>
+                <span class="meta-stat-value">${REGIONS.length} ${escapeHtml(tr('statRegionsUnit'))}</span>
               </div>
               <div>
-                <span class="meta-stat-label">文化隨筆</span>
-                <span class="meta-stat-value">${CULTURAL_ESSAYS.length} 篇</span>
+                <span class="meta-stat-label">${escapeHtml(tr('statEssays'))}</span>
+                <span class="meta-stat-value">${CULTURAL_ESSAYS.length} ${escapeHtml(tr('statEssaysUnit'))}</span>
               </div>
             </div>
           </div>
@@ -334,7 +404,7 @@ function renderHomeView() {
                 data-fallback-hangul="한정식"
               />
             </figure>
-            <p class="figure-caption">圖 01 — 韓國傳統韓定食（한정식）桌席，以主食石鍋飯為軸，周圍環繞時令涼菜、泡菜與燉湯。</p>
+            <p class="figure-caption">${escapeHtml(tr('heroCaption'))}</p>
           </div>
         </div>
       </section>
@@ -343,10 +413,10 @@ function renderHomeView() {
         <div class="container">
           <div class="section-head">
             <div>
-              <h2 class="section-title">精選代表料理</h2>
-              <p class="section-subtitle">六道最能代表韓國炭火、發酵與滋補日常的經典席面</p>
+              <h2 class="section-title">${escapeHtml(tr('featuredTitle'))}</h2>
+              <p class="section-subtitle">${escapeHtml(tr('featuredSubtitle'))}</p>
             </div>
-            <a href="#/dishes" class="section-link">查看全部 ${DISHES.length} 道料理 &rarr;</a>
+            <a href="#/dishes" class="section-link">${escapeHtml(tr('viewAllDishes', { count: DISHES.length }))}</a>
           </div>
 
           <div class="dish-grid">
@@ -359,10 +429,10 @@ function renderHomeView() {
         <div class="container">
           <div class="section-head">
             <div>
-              <h2 class="section-title">地方風味名錄</h2>
-              <p class="section-subtitle">深入平壤、春川、釜山、全羅與濟州的地方餐桌，發掘觀光大街之外的在地靈魂</p>
+              <h2 class="section-title">${escapeHtml(tr('regionalTitle'))}</h2>
+              <p class="section-subtitle">${escapeHtml(tr('regionalSubtitle'))}</p>
             </div>
-            <a href="#/regions" class="section-link">進入互動風味地圖 &rarr;</a>
+            <a href="#/dishes" class="section-link">${escapeHtml(tr('filterByCategory'))}</a>
           </div>
 
           <div class="archive-ledger">
@@ -370,24 +440,24 @@ function renderHomeView() {
               .map(
                 (dish) => `
               <article class="archive-row">
-                <a href="#/dish/${escapeHtml(dish.id)}" class="archive-thumb" aria-label="查看 ${escapeHtml(dish.name)} 詳情">
+                <a href="#/dish/${escapeHtml(dish.id)}" class="archive-thumb" aria-label="${escapeHtml(getDishDisplayName(dish))}">
                   ${renderDishImageMarkup(dish)}
                 </a>
                 <div>
                   <div class="meta-line">
                     <span>${escapeHtml(dish.regionName)}</span>
                     <span aria-hidden="true">·</span>
-                    <span>${escapeHtml(dish.categoryLabel)}</span>
+                    <span>${escapeHtml(getCategoryLabel(dish.category))}</span>
                     <span aria-hidden="true">·</span>
                     <span>${escapeHtml(getSpiceLabel(dish.spice))}</span>
                   </div>
                   <h3 class="archive-title">
-                    <a href="#/dish/${escapeHtml(dish.id)}">${escapeHtml(dish.name)} <span class="dish-hangul">${escapeHtml(dish.hangul)}</span></a>
+                    <a href="#/dish/${escapeHtml(dish.id)}">${escapeHtml(getDishDisplayName(dish))} <span class="dish-hangul">${escapeHtml(dish.hangul)}</span></a>
                   </h3>
                 </div>
-                <p class="archive-desc">${escapeHtml(dish.summary)}</p>
+                <p class="archive-desc">${escapeHtml(getDishExplanation(dish))}</p>
                 <div class="archive-actions">
-                  <a href="#/dish/${escapeHtml(dish.id)}" class="btn-secondary">詳情</a>
+                  <a href="#/dish/${escapeHtml(dish.id)}" class="btn-secondary">${escapeHtml(tr('detailsShort'))}</a>
                   ${renderSaveButton(dish.id)}
                 </div>
               </article>`
@@ -410,6 +480,7 @@ function matchesSearchAndNonCategoryFilters(dish) {
   const rawQuery = state.searchQuery.trim().toLowerCase();
   if (rawQuery) {
     const terms = rawQuery.split(/\s+/).filter(Boolean);
+    const detail = getDishDetail(dish.id);
     const haystack = [
       dish.name,
       dish.hangul,
@@ -419,7 +490,10 @@ function matchesSearchAndNonCategoryFilters(dish) {
       dish.summary,
       dish.essay,
       ...dish.ingredients,
-      ...dish.pairings
+      ...dish.pairings,
+      detail && detail.names ? Object.values(detail.names).join(' ') : '',
+      detail && detail.explanations ? Object.values(detail.explanations).join(' ') : '',
+      detail && detail.restaurant ? `${detail.restaurant.name} ${detail.restaurant.localName}` : ''
     ]
       .join(' ')
       .toLowerCase();
@@ -459,12 +533,12 @@ function hasActiveDishFilters() {
 
 function renderResultsSummaryMarkup(filteredCount) {
   const trimmedQuery = state.searchQuery.trim();
-  const queryNote = trimmedQuery ? `（關鍵字：「${escapeHtml(trimmedQuery)}」）` : '';
+  const queryNote = trimmedQuery ? tr('keywordNote', { query: escapeHtml(trimmedQuery) }) : '';
   return `
-    <span>符合條件：共 ${filteredCount} 道料理${queryNote}</span>
+    <span>${escapeHtml(tr('matchedPrefix', { count: filteredCount }))}${queryNote}</span>
     ${
       hasActiveDishFilters()
-        ? '<button type="button" id="reset-filters-btn" class="btn-ghost">重設全部篩選</button>'
+        ? `<button type="button" id="reset-filters-btn" class="btn-ghost">${escapeHtml(tr('resetFilters'))}</button>`
         : ''
     }`;
 }
@@ -473,8 +547,8 @@ function renderDishesResultsMarkup(filtered) {
   if (filtered.length === 0) {
     return `
       <div class="empty-state">
-        <p class="hero-lead" style="margin: 0 auto 1.25rem;">沒有找到符合目前搜尋或篩選條件的韓國料理。</p>
-        <button type="button" id="empty-reset-btn" class="btn-secondary">顯示全部料理</button>
+        <p class="hero-lead" style="margin: 0 auto 1.25rem;">${escapeHtml(tr('emptyDishes'))}</p>
+        <button type="button" id="empty-reset-btn" class="btn-secondary">${escapeHtml(tr('showAllDishes'))}</button>
       </div>`;
   }
   return `<div class="dish-grid">${filtered.map(renderDishCard).join('')}</div>`;
@@ -489,16 +563,16 @@ function renderDishesView() {
     <div class="view-fade-in">
       <section class="page-banner">
         <div class="container">
-          <p class="editorial-kicker">完整索引目錄</p>
-          <h1 class="page-title">韓國美食圖鑑</h1>
-          <p class="page-lead">輸入中文菜名、韓文、食材或產區即時搜尋，並搭配分類與辣度篩選快速鎖定理想料理。</p>
+          <p class="editorial-kicker">${escapeHtml(tr('dishesKicker'))}</p>
+          <h1 class="page-title">${escapeHtml(tr('dishesTitle'))}</h1>
+          <p class="page-lead">${escapeHtml(tr('dishesLead'))}</p>
         </div>
       </section>
 
       <section class="container">
         <div class="filter-toolbar">
           <div class="filter-row">
-            <div class="segmented-tabs" role="tablist" aria-label="料理分類篩選">
+            <div class="segmented-tabs" role="tablist" aria-label="${escapeHtml(tr('dishesTitle'))}">
               ${CATEGORIES.map(
                 (cat) => `
                 <button
@@ -508,7 +582,7 @@ function renderDishesView() {
                   aria-selected="${state.selectedCategory === cat.id ? 'true' : 'false'}"
                   data-filter-category="${escapeHtml(cat.id)}"
                 >
-                  <span>${escapeHtml(cat.label)}</span>
+                  <span>${escapeHtml(getCategoryLabel(cat.id))}</span>
                   <span class="tab-count" data-category-count="${escapeHtml(cat.id)}">${counts[cat.id] ?? 0}</span>
                 </button>`
               ).join('')}
@@ -524,16 +598,16 @@ function renderDishesView() {
                   type="search"
                   id="dish-search-input"
                   class="search-input"
-                  placeholder="搜尋菜名、韓文、食材或產區..."
+                  placeholder="${escapeHtml(tr('searchPlaceholder'))}"
                   value="${escapeHtml(state.searchQuery)}"
-                  aria-label="即時搜尋韓國料理"
+                  aria-label="${escapeHtml(tr('searchPlaceholder'))}"
                   autocomplete="off"
                 />
                 <button
                   type="button"
                   id="clear-search-btn"
                   class="search-clear-btn"
-                  aria-label="清除搜尋關鍵字"
+                  aria-label="${escapeHtml(tr('clearSearch'))}"
                   ${hasQuery ? '' : 'hidden'}
                 >
                   <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
@@ -543,8 +617,8 @@ function renderDishesView() {
                 </button>
               </div>
 
-              <select id="region-filter-select" class="select-control" aria-label="依產區篩選">
-                <option value="all" ${state.selectedFilterRegion === 'all' ? 'selected' : ''}>全部產區</option>
+              <select id="region-filter-select" class="select-control" aria-label="${escapeHtml(tr('allRegions'))}">
+                <option value="all" ${state.selectedFilterRegion === 'all' ? 'selected' : ''}>${escapeHtml(tr('allRegions'))}</option>
                 ${REGIONS.map(
                   (reg) => `
                   <option value="${escapeHtml(reg.id)}" ${state.selectedFilterRegion === reg.id ? 'selected' : ''}>
@@ -553,11 +627,11 @@ function renderDishesView() {
                 ).join('')}
               </select>
 
-              <select id="spice-filter-select" class="select-control" aria-label="依辣度篩選">
+              <select id="spice-filter-select" class="select-control" aria-label="${escapeHtml(tr('spice_all'))}">
                 ${SPICE_LEVELS.map(
                   (lvl) => `
                   <option value="${escapeHtml(lvl.id)}" ${state.selectedSpice === lvl.id ? 'selected' : ''}>
-                    ${escapeHtml(lvl.label)}
+                    ${escapeHtml(tr(`spice_${lvl.id}`))}
                   </option>`
                 ).join('')}
               </select>
@@ -584,18 +658,18 @@ function renderRegionsView() {
     <div class="view-fade-in">
       <section class="page-banner">
         <div class="container">
-          <p class="editorial-kicker">地理風土與物產</p>
-          <h1 class="page-title">韓國五大地區風味地圖</h1>
-          <p class="page-lead">朝鮮半島東西多山、三面環海的地形，孕育出北淡南鮮、東山海西平原的鮮明區域料理差異。點選地圖或左側產區切換風土誌。</p>
+          <p class="editorial-kicker">${escapeHtml(tr('regionsKicker'))}</p>
+          <h1 class="page-title">${escapeHtml(tr('regionsTitle'))}</h1>
+          <p class="page-lead">${escapeHtml(tr('regionsLead'))}</p>
         </div>
       </section>
 
       <section class="container">
         <div class="region-layout">
           <div class="korea-map-panel">
-            <p class="editorial-kicker" style="margin-bottom: 0.5rem;">互動產區圖</p>
+            <p class="editorial-kicker" style="margin-bottom: 0.5rem;">${escapeHtml(tr('interactiveMap'))}</p>
             <div class="map-svg-wrap">
-              <svg viewBox="0 0 300 410" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="韓國五大美食產區互動地圖">
+              <svg viewBox="0 0 300 410" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="${escapeHtml(tr('regionsTitle'))}">
                 <!-- 首爾・京畿道 -->
                 <path
                   class="map-region-shape ${activeRegion.id === 'seoul' ? 'is-active' : ''}"
@@ -641,7 +715,7 @@ function renderRegionsView() {
               </svg>
             </div>
 
-            <div class="region-selector-list" role="tablist" aria-label="產區選擇列表">
+            <div class="region-selector-list" role="tablist" aria-label="${escapeHtml(tr('regionsTitle'))}">
               ${REGIONS.map(
                 (region) => `
                 <button
@@ -669,28 +743,28 @@ function renderRegionsView() {
 
             <div class="dossier-grid">
               <div>
-                <p class="dossier-label">風土與地理特徵</p>
+                <p class="dossier-label">${escapeHtml(tr('climateLabel'))}</p>
                 <p class="dossier-value">${escapeHtml(activeRegion.climate)}</p>
               </div>
               <div>
-                <p class="dossier-label">核心物產與調味</p>
+                <p class="dossier-label">${escapeHtml(tr('ingredientsLabel'))}</p>
                 <p class="dossier-value">${escapeHtml(activeRegion.signatureIngredients)}</p>
               </div>
               <div style="grid-column: 1 / -1;">
-                <p class="dossier-label">在地餐桌禮俗</p>
+                <p class="dossier-label">${escapeHtml(tr('etiquetteLabel'))}</p>
                 <p class="dossier-value">${escapeHtml(activeRegion.etiquette)}</p>
               </div>
             </div>
 
             <div style="margin-top: 2rem; padding-top: 1.5rem; border-top: 1px solid var(--border-hairline);">
-              <p class="dossier-label">本區代表料理（${regionDishes.length} 道）</p>
+              <p class="dossier-label">${escapeHtml(tr('regionDishesTitle', { count: regionDishes.length }))}</p>
               <div class="region-dishes-list">
                 ${regionDishes
                   .map(
                     (dish) => `
                   <a href="#/dish/${escapeHtml(dish.id)}" class="mini-dish-link">
-                    <span class="meta-line">${escapeHtml(dish.categoryLabel)} · ${escapeHtml(getSpiceLabel(dish.spice))}</span>
-                    <strong style="font-family: var(--font-serif); font-size: 1.05rem;">${escapeHtml(dish.name)}</strong>
+                    <span class="meta-line">${escapeHtml(getCategoryLabel(dish.category))} · ${escapeHtml(getSpiceLabel(dish.spice))}</span>
+                    <strong style="font-family: var(--font-serif); font-size: 1.05rem;">${escapeHtml(getDishDisplayName(dish))}</strong>
                     <span class="dish-hangul">${escapeHtml(dish.hangul)}</span>
                   </a>`
                   )
@@ -708,9 +782,9 @@ function renderNotesView() {
     <div class="view-fade-in">
       <section class="page-banner">
         <div class="container">
-          <p class="editorial-kicker">飲食人類學與餐桌習俗</p>
-          <h1 class="page-title">韓國飲食文化隨筆</h1>
-          <p class="page-lead">認識料理背後的醬缸發酵工藝、對稱擺盤精神，以及酒與雨天的默契搭配。</p>
+          <p class="editorial-kicker">${escapeHtml(tr('notesKicker'))}</p>
+          <h1 class="page-title">${escapeHtml(tr('notesTitle'))}</h1>
+          <p class="page-lead">${escapeHtml(tr('notesLead'))}</p>
         </div>
       </section>
 
@@ -747,24 +821,42 @@ function renderDishDetailView(dishId) {
     return `
       <div class="container view-fade-in" style="padding: 4rem 1.5rem;">
         <div class="empty-state">
-          <h1 class="page-title" style="margin-bottom: 0.75rem;">找不到指定料理</h1>
-          <p class="page-lead" style="margin: 0 auto 1.5rem;">該筆韓國美食紀錄可能不存在或網址有誤。</p>
-          <a href="#/dishes" class="btn-primary">返回美食圖鑑</a>
+          <h1 class="page-title" style="margin-bottom: 0.75rem;">${escapeHtml(tr('notFoundTitle'))}</h1>
+          <p class="page-lead" style="margin: 0 auto 1.5rem;">${escapeHtml(tr('notFoundLead'))}</p>
+          <a href="#/dishes" class="btn-primary">${escapeHtml(tr('backToDishes'))}</a>
         </div>
       </div>`;
   }
 
+  const detail = getDishDetail(dish.id);
+  const displayName = getDishDisplayName(dish);
   const related = DISHES.filter((d) => d.id !== dish.id && (d.regionId === dish.regionId || d.category === dish.category)).slice(0, 3);
+  const track = getTrackForDish(dish.id);
+  const mapUrl = detail && detail.restaurant
+    ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(detail.restaurant.mapQuery || detail.restaurant.addressKo)}`
+    : '#';
+
+  const langCards = detail && detail.explanations
+    ? [
+        { code: 'zh-TW', label: '中文 · Traditional Chinese', name: detail.names?.['zh-TW'] || dish.name, text: detail.explanations['zh-TW'] },
+        { code: 'en', label: 'EN · English', name: detail.names?.en || dish.romanization, text: detail.explanations.en },
+        { code: 'ko', label: 'KO · 한국어', name: detail.names?.ko || dish.hangul, text: detail.explanations.ko }
+      ].concat(
+        state.lang === 'ja' && detail.explanations.ja
+          ? [{ code: 'ja', label: 'JA · 日本語', name: detail.names?.ja || displayName, text: detail.explanations.ja }]
+          : []
+      )
+    : [];
 
   return `
     <div class="view-fade-in">
       <div class="container">
-        <nav class="detail-breadcrumb" aria-label="麵包屑導覽">
-          <a href="#/">總覽</a>
+        <nav class="detail-breadcrumb" aria-label="Breadcrumb">
+          <a href="#/">${escapeHtml(tr('navHome'))}</a>
           <span aria-hidden="true"> / </span>
-          <a href="#/dishes">美食圖鑑</a>
+          <a href="#/dishes">${escapeHtml(tr('navDishes'))}</a>
           <span aria-hidden="true"> / </span>
-          <span>${escapeHtml(dish.name)}</span>
+          <span>${escapeHtml(displayName)}</span>
         </nav>
 
         <section class="detail-hero-grid">
@@ -772,31 +864,120 @@ function renderDishDetailView(dishId) {
             <div class="detail-media-box">
               ${renderDishImageMarkup(dish, true)}
             </div>
-            <p class="figure-caption">參考餐價：${escapeHtml(dish.priceRange)} · 產地：${escapeHtml(dish.regionName)}</p>
+            <p class="figure-caption">${escapeHtml(tr('priceRef'))}：${escapeHtml(dish.priceRange)} · ${escapeHtml(tr('originRef'))}：${escapeHtml(dish.regionName)}</p>
           </div>
 
           <div>
             <div class="meta-line">
-              <span>${escapeHtml(dish.categoryLabel)}</span>
+              <span>${escapeHtml(getCategoryLabel(dish.category))}</span>
               <span aria-hidden="true">·</span>
               <span>${escapeHtml(dish.regionName)}</span>
               <span aria-hidden="true">·</span>
               <span>${escapeHtml(dish.hangul)}</span>
             </div>
-            <h1 class="detail-title">${escapeHtml(dish.name)}</h1>
+            <h1 class="detail-title">${escapeHtml(displayName)}</h1>
             <p class="detail-romanization">${escapeHtml(dish.romanization)}</p>
 
-            <p class="detail-essay">${escapeHtml(dish.essay)}</p>
+            <div id="speech-panel" class="speech-panel" aria-label="Audio & Speech Controls">
+              <div class="speech-actions">
+                <button
+                  type="button"
+                  class="speech-btn ${ambientAudio.isPlaying && ambientAudio.currentTrackId === dish.id ? 'is-speaking' : ''}"
+                  data-play-dish-music="${escapeHtml(dish.id)}"
+                >
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+                    <path d="M9 18V5l12-2v13"></path>
+                    <circle cx="6" cy="18" r="3"></circle>
+                    <circle cx="18" cy="16" r="3"></circle>
+                  </svg>
+                  <span>${ambientAudio.isPlaying && ambientAudio.currentTrackId === dish.id ? escapeHtml(tr('pauseDishMusic')) : escapeHtml(tr('playDishMusic'))}</span>
+                </button>
 
-            <div class="flavor-meters" aria-label="風味指標">
-              ${renderMeterRow('辛辣指數', dish.spice)}
-              ${renderMeterRow('發酵鮮味', dish.umami)}
-              ${renderMeterRow('油脂濃郁', dish.richness)}
+                <button
+                  type="button"
+                  class="speech-btn ${ambientAudio.isPlaying && ambientAudio.currentTrackId === 'home' ? 'is-speaking' : ''}"
+                  data-play-home-music="true"
+                >
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+                    <path d="M3 10.5L12 3l9 7.5"></path>
+                    <path d="M5 9.5V20h14V9.5"></path>
+                  </svg>
+                  <span>${ambientAudio.isPlaying && ambientAudio.currentTrackId === 'home' ? escapeHtml(tr('playingHomeMusic')) : escapeHtml(tr('playHomeMusic'))}</span>
+                </button>
+
+                <button
+                  type="button"
+                  class="speech-btn ${state.speakingMode === 'ko' ? 'is-speaking' : ''}"
+                  data-speak-dish="${escapeHtml(dish.id)}"
+                  data-speak-mode="ko"
+                >
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+                    <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+                    <path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
+                  </svg>
+                  <span>${state.speakingMode === 'ko' ? escapeHtml(tr('listeningKo')) : escapeHtml(tr('listenKo'))}</span>
+                </button>
+
+                <button
+                  type="button"
+                  class="speech-btn ${state.speakingMode === 'en' ? 'is-speaking' : ''}"
+                  data-speak-dish="${escapeHtml(dish.id)}"
+                  data-speak-mode="en"
+                >
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+                    <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"></path>
+                    <path d="M19 10v2a7 7 0 0 1-14 0v-2"></path>
+                  </svg>
+                  <span>${state.speakingMode === 'en' ? escapeHtml(tr('listeningEn')) : escapeHtml(tr('listenEn'))}</span>
+                </button>
+
+                <button
+                  type="button"
+                  class="speech-btn ${state.speakingMode === 'zh' ? 'is-speaking' : ''}"
+                  data-speak-dish="${escapeHtml(dish.id)}"
+                  data-speak-mode="zh"
+                >
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+                    <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"></path>
+                    <path d="M19 10v2a7 7 0 0 1-14 0v-2"></path>
+                    <line x1="12" y1="19" x2="12" y2="23"></line>
+                  </svg>
+                  <span>${state.speakingMode === 'zh' ? escapeHtml(tr('listeningZh')) : escapeHtml(tr('listenZh'))}</span>
+                </button>
+
+                <button
+                  type="button"
+                  id="stop-speech-btn"
+                  class="btn-ghost"
+                  ${state.speakingMode ? '' : 'hidden'}
+                >
+                  ${escapeHtml(tr('stopSpeech'))}
+                </button>
+              </div>
+              <p id="speech-status-text" class="speech-status-text">
+                ${
+                  state.speakingMode === 'ko'
+                    ? escapeHtml(tr('speechKoStatus', { text: dish.hangul }))
+                    : state.speakingMode === 'en'
+                      ? escapeHtml(tr('speechEnStatus'))
+                      : state.speakingMode === 'zh'
+                        ? escapeHtml(tr('speechZhStatus'))
+                        : `${escapeHtml(tr('trackPrefix'))}：${escapeHtml(track.title)}（${escapeHtml(track.mood)}）`
+                }
+              </p>
+            </div>
+
+            <p class="detail-essay">${escapeHtml(state.lang === 'zh-TW' ? dish.essay : getDishExplanation(dish))}</p>
+
+            <div class="flavor-meters" aria-label="Flavor Profile">
+              ${renderMeterRow(tr('meterSpice'), dish.spice)}
+              ${renderMeterRow(tr('meterUmami'), dish.umami)}
+              ${renderMeterRow(tr('meterRichness'), dish.richness)}
             </div>
 
             <div class="hero-actions" style="margin-top: 1.5rem;">
               ${renderSaveButton(dish.id)}
-              <a href="#/regions" class="btn-secondary">探索「${escapeHtml(dish.regionName)}」風土</a>
+              <a href="#/regions" class="btn-secondary">${escapeHtml(tr('exploreRegionLink', { region: dish.regionName }))}</a>
             </div>
 
             ${
@@ -806,16 +987,16 @@ function renderDishDetailView(dishId) {
                 return `
                   <div class="detail-personal-journal">
                     <div class="journal-head">
-                      <span class="journal-title">我的品嚐紀錄</span>
-                      <span class="journal-saved-hint">已自動儲存至本機</span>
+                      <span class="journal-title">${escapeHtml(tr('journalTitle'))}</span>
+                      <span class="journal-saved-hint">${escapeHtml(tr('journalSavedHint'))}</span>
                     </div>
-                    ${renderStarRatingControl(dish.id, savedEntry.rating, dish.name)}
-                    <label class="saved-field-label" for="detail-note-${escapeHtml(dish.id)}">品嚐心得筆記</label>
+                    ${renderStarRatingControl(dish.id, savedEntry.rating, displayName)}
+                    <label class="saved-field-label" for="detail-note-${escapeHtml(dish.id)}">${escapeHtml(tr('noteLabel'))}</label>
                     <textarea
                       id="detail-note-${escapeHtml(dish.id)}"
                       class="saved-note-input"
                       rows="3"
-                      placeholder="記錄實際品嚐口感、造訪店家或推薦點法..."
+                      placeholder="${escapeHtml(tr('notePlaceholder'))}"
                       data-note-dish="${escapeHtml(dish.id)}"
                     >${escapeHtml(savedEntry.note || '')}</textarea>
                   </div>`;
@@ -824,23 +1005,101 @@ function renderDishDetailView(dishId) {
           </div>
         </section>
 
+        ${
+          langCards.length > 0
+            ? `
+          <section class="detail-section-block" aria-labelledby="multilang-heading">
+            <div class="detail-section-head">
+              <p class="editorial-kicker">${escapeHtml(tr('multiLangKicker'))}</p>
+              <h2 id="multilang-heading" class="detail-section-title">${escapeHtml(tr('multiLangTitle'))}</h2>
+            </div>
+            <div class="multilang-grid">
+              ${langCards
+                .map(
+                  (card) => `
+                <article class="multilang-card ${card.code === state.lang ? 'is-current-lang' : ''}">
+                  <div class="multilang-card-head">
+                    <span class="multilang-code">${escapeHtml(card.label)}</span>
+                  </div>
+                  <h3 class="multilang-name">${escapeHtml(card.name)}</h3>
+                  <p class="multilang-text">${escapeHtml(card.text)}</p>
+                </article>`
+                )
+                .join('')}
+            </div>
+          </section>`
+            : ''
+        }
+
+        ${
+          detail && detail.originStory
+            ? `
+          <section class="detail-section-block" aria-labelledby="origin-heading">
+            <div class="detail-section-head">
+              <p class="editorial-kicker">${escapeHtml(tr('originKicker'))}</p>
+              <h2 id="origin-heading" class="detail-section-title">${escapeHtml(tr('originTitle'))}</h2>
+            </div>
+            <div class="origin-story-card">
+              <p class="origin-story-text">${escapeHtml(getLocalized(detail.originStory))}</p>
+            </div>
+          </section>`
+            : ''
+        }
+
+        ${
+          detail && detail.cookingMethod
+            ? `
+          <section class="detail-section-block" aria-labelledby="cooking-heading">
+            <div class="detail-section-head">
+              <p class="editorial-kicker">${escapeHtml(tr('cookingKicker'))}</p>
+              <h2 id="cooking-heading" class="detail-section-title">${escapeHtml(tr('cookingTitle'))}</h2>
+            </div>
+            <div class="cooking-meta-strip">
+              <div class="cooking-meta-item">
+                <span class="cooking-meta-label">${escapeHtml(tr('cookingTime'))}</span>
+                <span class="cooking-meta-value">${escapeHtml(getLocalized(detail.cookingMethod.time))}</span>
+              </div>
+              <div class="cooking-meta-item">
+                <span class="cooking-meta-label">${escapeHtml(tr('cookingDifficulty'))}</span>
+                <span class="cooking-meta-value">${escapeHtml(getLocalized(detail.cookingMethod.difficulty))}</span>
+              </div>
+              <div class="cooking-meta-item">
+                <span class="cooking-meta-label">${escapeHtml(tr('cookingTechnique'))}</span>
+                <span class="cooking-meta-value">${escapeHtml(getLocalized(detail.cookingMethod.technique))}</span>
+              </div>
+            </div>
+            <ol class="cooking-steps-list">
+              ${detail.cookingMethod.steps
+                .map(
+                  (step, idx) => `
+                <li class="cooking-step-card">
+                  <span class="step-index-num">${String(idx + 1).padStart(2, '0')}</span>
+                  <p class="step-text">${escapeHtml(getLocalized(step))}</p>
+                </li>`
+                )
+                .join('')}
+            </ol>
+          </section>`
+            : ''
+        }
+
         <section class="detail-specs-grid">
           <div class="spec-card">
-            <h2>核心食材構成</h2>
+            <h2>${escapeHtml(tr('coreIngredients'))}</h2>
             <ul class="spec-list">
               ${dish.ingredients.map((item) => `<li>${escapeHtml(item)}</li>`).join('')}
             </ul>
           </div>
 
           <div class="spec-card">
-            <h2>道地品嘗禮儀</h2>
+            <h2>${escapeHtml(tr('diningEtiquette'))}</h2>
             <ul class="spec-list">
               ${dish.etiquette.map((item) => `<li>${escapeHtml(item)}</li>`).join('')}
             </ul>
           </div>
 
           <div class="spec-card">
-            <h2>推薦佐餐與飲品</h2>
+            <h2>${escapeHtml(tr('pairingsTitle'))}</h2>
             <ul class="spec-list">
               ${dish.pairings.map((item) => `<li>${escapeHtml(item)}</li>`).join('')}
             </ul>
@@ -848,15 +1107,137 @@ function renderDishDetailView(dishId) {
         </section>
 
         ${
+          detail && detail.audience
+            ? `
+          <section class="detail-section-block" aria-labelledby="audience-heading">
+            <div class="detail-section-head">
+              <p class="editorial-kicker">${escapeHtml(tr('audienceKicker'))}</p>
+              <h2 id="audience-heading" class="detail-section-title">${escapeHtml(tr('audienceTitle'))}</h2>
+            </div>
+            <div class="audience-grid">
+              <article class="audience-card">
+                <h3>${escapeHtml(tr('suitableTitle'))}</h3>
+                <ul class="audience-list">
+                  ${detail.audience.suitableFor.map((item) => `<li>${escapeHtml(getLocalized(item))}</li>`).join('')}
+                </ul>
+              </article>
+              <article class="audience-card is-caution">
+                <h3>${escapeHtml(tr('challengesTitle'))}</h3>
+                <ul class="audience-list">
+                  ${detail.audience.challenges.map((item) => `<li>${escapeHtml(getLocalized(item))}</li>`).join('')}
+                </ul>
+              </article>
+            </div>
+          </section>`
+            : ''
+        }
+
+        ${
+          detail && detail.restaurant
+            ? `
+          <section class="detail-section-block" aria-labelledby="restaurant-heading">
+            <div class="detail-section-head">
+              <p class="editorial-kicker">${escapeHtml(tr('restaurantKicker'))}</p>
+              <h2 id="restaurant-heading" class="detail-section-title">${escapeHtml(tr('restaurantTitle'))}</h2>
+            </div>
+            <article class="restaurant-card">
+              <div class="restaurant-header">
+                <div>
+                  <span class="meta-line">${escapeHtml(detail.restaurant.city)}</span>
+                  <h3 class="restaurant-name">${escapeHtml(detail.restaurant.name)}</h3>
+                  <span class="restaurant-local">${escapeHtml(detail.restaurant.localName)}</span>
+                </div>
+                <a href="${escapeHtml(mapUrl)}" target="_blank" rel="noopener noreferrer" class="btn-secondary">
+                  ${escapeHtml(tr('openGoogleMaps'))}
+                </a>
+              </div>
+              <div class="restaurant-meta-grid">
+                <div>
+                  <span class="restaurant-meta-label">${escapeHtml(tr('restAddress'))}</span>
+                  <p class="restaurant-meta-value">${escapeHtml(detail.restaurant.address)}</p>
+                </div>
+                <div>
+                  <span class="restaurant-meta-label">${escapeHtml(tr('restAddressKo'))}</span>
+                  <p class="restaurant-meta-value restaurant-ko-addr">${escapeHtml(detail.restaurant.addressKo)}</p>
+                </div>
+                <div>
+                  <span class="restaurant-meta-label">${escapeHtml(tr('restHours'))}</span>
+                  <p class="restaurant-meta-value">${escapeHtml(detail.restaurant.hours)}</p>
+                </div>
+                <div>
+                  <span class="restaurant-meta-label">${escapeHtml(tr('restTip'))}</span>
+                  <p class="restaurant-meta-value">${escapeHtml(detail.restaurant.tip)}</p>
+                </div>
+              </div>
+            </article>
+          </section>`
+            : ''
+        }
+
+        ${
+          detail && detail.video
+            ? `
+          <section class="detail-section-block" aria-labelledby="video-heading">
+            <div class="detail-section-head">
+              <p class="editorial-kicker">${escapeHtml(tr('videoKicker'))}</p>
+              <h2 id="video-heading" class="detail-section-title">${escapeHtml(tr('videoTitle'))}</h2>
+            </div>
+            <article class="video-card">
+              <div class="video-media-wrap" id="video-embed-container">
+                <img
+                  src="https://i.ytimg.com/vi/${escapeHtml(detail.video.videoId)}/hqdefault.jpg"
+                  alt="${escapeHtml(detail.video.title)}"
+                  class="video-thumb-img"
+                  loading="lazy"
+                  referrerpolicy="no-referrer"
+                />
+                <button
+                  type="button"
+                  class="video-play-overlay"
+                  data-load-youtube="${escapeHtml(detail.video.videoId)}"
+                  data-video-title="${escapeHtml(detail.video.title)}"
+                >
+                  <span class="video-play-circle" aria-hidden="true">
+                    <svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor">
+                      <polygon points="8 5 20 12 8 19 8 5"></polygon>
+                    </svg>
+                  </span>
+                  <span>${escapeHtml(tr('videoLoadEmbed'))}</span>
+                </button>
+              </div>
+              <div class="video-info">
+                <h3 class="video-title">${escapeHtml(detail.video.title)}</h3>
+                <p class="video-attribution">
+                  <strong>${escapeHtml(tr('videoSourceLabel'))}：</strong>${escapeHtml(detail.video.channel)}（YouTube）<br />
+                  <strong>${escapeHtml(tr('videoNoteLabel'))}：</strong>${escapeHtml(detail.video.sourceNote)}
+                </p>
+                <div class="video-actions">
+                  <a
+                    href="${escapeHtml(detail.video.url)}"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    class="btn-primary"
+                  >
+                    ${escapeHtml(tr('videoWatchYoutube'))}
+                  </a>
+                </div>
+                <p class="video-privacy-note">${escapeHtml(tr('videoPrivacyNote'))}</p>
+              </div>
+            </article>
+          </section>`
+            : ''
+        }
+
+        ${
           related.length > 0
             ? `
           <section class="section-block">
             <div class="section-head">
               <div>
-                <h2 class="section-title">延伸品嘗推薦</h2>
-                <p class="section-subtitle">同產區或相近風味脈絡的韓國料理</p>
+                <h2 class="section-title">${escapeHtml(tr('relatedTitle'))}</h2>
+                <p class="section-subtitle">${escapeHtml(tr('relatedSubtitle'))}</p>
               </div>
-              <a href="#/dishes" class="section-link">瀏覽完整圖鑑 &rarr;</a>
+              <a href="#/dishes" class="section-link">${escapeHtml(tr('browseFullArchive'))}</a>
             </div>
             <div class="dish-grid">
               ${related.map(renderDishCard).join('')}
@@ -911,10 +1292,10 @@ function getDrawerStatsText() {
   const total = state.savedItems.length;
   const rated = state.savedItems.filter((item) => item.rating > 0);
   if (rated.length === 0) {
-    return `共收藏 ${total} 道料理 · 尚未評分`;
+    return `${tr('drawerTotalLabel', { count: total })} · ${tr('unrated')}`;
   }
   const avg = (rated.reduce((sum, item) => sum + item.rating, 0) / rated.length).toFixed(1);
-  return `共收藏 ${total} 道 · 已評分 ${rated.length} 道 · 平均 ${avg} 星`;
+  return `${tr('drawerTotalLabel', { count: total })} · ${tr('drawerRatedSummary', { count: rated.length })} · ${tr('drawerAvgSummary', { avg })}`;
 }
 
 function updateDrawerSummaryStats() {
@@ -940,7 +1321,7 @@ function computeDrawerAnalytics() {
     const pct = total > 0 ? Math.round((count / total) * 100) : 0;
     return {
       rating: ratingValue,
-      label: ratingValue === 0 ? '未評' : `${ratingValue} 星`,
+      label: ratingValue === 0 ? tr('drawerUnratedBadge') : `${ratingValue} ★`,
       count,
       pct
     };
@@ -957,12 +1338,12 @@ function renderDrawerAnalyticsInner() {
 
   return `
     <div class="analytics-header">
-      <h3 class="analytics-title">品嚐進度與星級統計</h3>
-      <span class="analytics-avg">${stats.avg ? `平均 ${stats.avg} ★` : '尚無評分'}</span>
+      <h3 class="analytics-title">${escapeHtml(tr('drawerStatsTitle'))}</h3>
+      <span class="analytics-avg">${stats.avg ? escapeHtml(tr('drawerAvgSummary', { avg: stats.avg })) : escapeHtml(tr('drawerNoRating'))}</span>
     </div>
 
     <div class="analytics-overview">
-      <div class="donut-wrap" role="img" aria-label="已品嚐評分比例 ${stats.ratedPct}%（${stats.ratedCount} / ${stats.total} 道）">
+      <div class="donut-wrap" role="img" aria-label="${stats.ratedPct}%">
         <svg class="donut-svg" viewBox="0 0 72 72" width="72" height="72" aria-hidden="true">
           <circle class="donut-track" cx="36" cy="36" r="${radius}" />
           <circle
@@ -980,18 +1361,18 @@ function renderDrawerAnalyticsInner() {
       <div class="analytics-kpis">
         <div class="analytics-kpi-row">
           <span class="kpi-dot kpi-dot-rated" aria-hidden="true"></span>
-          <span>已品嚐評分</span>
-          <strong class="kpi-num">${stats.ratedCount} 道（${stats.ratedPct}%）</strong>
+          <span>${escapeHtml(tr('drawerRatedLabel'))}</span>
+          <strong class="kpi-num">${stats.ratedCount} (${stats.ratedPct}%)</strong>
         </div>
         <div class="analytics-kpi-row">
           <span class="kpi-dot kpi-dot-unrated" aria-hidden="true"></span>
-          <span>待品嚐料理</span>
-          <strong class="kpi-num">${stats.unratedCount} 道（${stats.total > 0 ? 100 - stats.ratedPct : 0}%）</strong>
+          <span>${escapeHtml(tr('drawerUnratedLabel'))}</span>
+          <strong class="kpi-num">${stats.unratedCount} (${stats.total > 0 ? 100 - stats.ratedPct : 0}%)</strong>
         </div>
       </div>
     </div>
 
-    <div class="rating-chart-bars" role="group" aria-label="各星級料理數量與比例分佈">
+    <div class="rating-chart-bars" role="group" aria-label="${escapeHtml(tr('drawerStatsTitle'))}">
       ${stats.breakdown
         .map((row) => {
           const isSelected = String(state.drawerRatingFilter) === String(row.rating);
@@ -1001,7 +1382,6 @@ function renderDrawerAnalyticsInner() {
               class="chart-bar-row ${isSelected ? 'is-active' : ''}"
               data-drawer-rating-filter="${row.rating}"
               aria-pressed="${isSelected ? 'true' : 'false'}"
-              title="篩選「${row.label}」料理"
             >
               <span class="chart-bar-label">${escapeHtml(row.label)}</span>
               <span class="chart-bar-track" aria-hidden="true">
@@ -1010,7 +1390,7 @@ function renderDrawerAnalyticsInner() {
                   style="width: ${row.pct}%;"
                 ></span>
               </span>
-              <span class="chart-bar-meta">${row.count} 道 · ${row.pct}%</span>
+              <span class="chart-bar-meta">${row.count} · ${row.pct}%</span>
             </button>`;
         })
         .join('')}
@@ -1169,7 +1549,7 @@ function updateSaveButtonsInDOM() {
     btn.setAttribute('aria-pressed', saved ? 'true' : 'false');
     const labelSpan = btn.querySelector('span');
     if (labelSpan) {
-      labelSpan.textContent = saved ? '已收藏' : '加入清單';
+      labelSpan.textContent = saved ? tr('saveDone') : tr('saveAdd');
     }
   });
 }
@@ -1224,9 +1604,156 @@ function parseHashRoute() {
   }
 }
 
-function renderCurrentRoute() {
+function stopSpeechNarration() {
+  if ('speechSynthesis' in window) {
+    window.speechSynthesis.cancel();
+  }
+  state.speakingMode = null;
+  ambientAudio.setDucked(false);
+  updateSpeechPanelUI();
+}
+
+function updateSpeechPanelUI(dish = null) {
+  const activeDish = dish || (state.dishId ? DISHES.find((d) => d.id === state.dishId) : null);
+  const statusEl = document.getElementById('speech-status-text');
+  const stopBtn = document.getElementById('stop-speech-btn');
+
+  document.querySelectorAll('[data-speak-mode]').forEach((btn) => {
+    const mode = btn.getAttribute('data-speak-mode');
+    const active = state.speakingMode === mode;
+    btn.classList.toggle('is-speaking', active);
+    const span = btn.querySelector('span');
+    if (span) {
+      if (mode === 'ko') {
+        span.textContent = active ? tr('listeningKo') : tr('listenKo');
+      } else if (mode === 'en') {
+        span.textContent = active ? tr('listeningEn') : tr('listenEn');
+      } else {
+        span.textContent = active ? tr('listeningZh') : tr('listenZh');
+      }
+    }
+  });
+
+  if (stopBtn) {
+    stopBtn.hidden = !state.speakingMode;
+  }
+
+  if (statusEl) {
+    if (state.speakingMode === 'ko' && activeDish) {
+      statusEl.textContent = tr('speechKoStatus', { text: activeDish.hangul });
+    } else if (state.speakingMode === 'en') {
+      statusEl.textContent = tr('speechEnStatus');
+    } else if (state.speakingMode === 'zh') {
+      statusEl.textContent = tr('speechZhStatus');
+    } else if (activeDish) {
+      const track = getTrackForDish(activeDish.id);
+      statusEl.textContent = `${tr('trackPrefix')}：${track.title}（${track.mood}）`;
+    }
+  }
+}
+
+function syncDetailMusicButtonsUI() {
+  const dishBtn = document.querySelector('[data-play-dish-music]');
+  if (dishBtn) {
+    const dishId = dishBtn.getAttribute('data-play-dish-music');
+    const isActive = ambientAudio.isPlaying && ambientAudio.currentTrackId === dishId;
+    dishBtn.classList.toggle('is-speaking', isActive);
+    const span = dishBtn.querySelector('span');
+    if (span) {
+      span.textContent = isActive ? tr('pauseDishMusic') : tr('playDishMusic');
+    }
+  }
+
+  const homeBtn = document.querySelector('[data-play-home-music]');
+  if (homeBtn) {
+    const isHomeActive = ambientAudio.isPlaying && ambientAudio.currentTrackId === 'home';
+    homeBtn.classList.toggle('is-speaking', isHomeActive);
+    const span = homeBtn.querySelector('span');
+    if (span) {
+      span.textContent = isHomeActive ? tr('playingHomeMusic') : tr('playHomeMusic');
+    }
+  }
+}
+
+function pickVoiceForLang(langPrefix) {
+  if (!('speechSynthesis' in window)) return null;
+  const voices = window.speechSynthesis.getVoices();
+  if (!voices || voices.length === 0) return null;
+  return (
+    voices.find((v) => v.lang.toLowerCase() === langPrefix.toLowerCase()) ||
+    voices.find((v) => v.lang.toLowerCase().startsWith(langPrefix.slice(0, 2).toLowerCase())) ||
+    null
+  );
+}
+
+function speakDish(dishId, mode) {
+  if (!('speechSynthesis' in window) || typeof SpeechSynthesisUtterance === 'undefined') {
+    showToast('Web Speech API is not supported in this browser.');
+    return;
+  }
+
+  const dish = DISHES.find((d) => d.id === dishId);
+  if (!dish) return;
+  const detail = getDishDetail(dishId);
+
+  if (state.speakingMode === mode) {
+    stopSpeechNarration();
+    return;
+  }
+
+  window.speechSynthesis.cancel();
+
+  const utterance = new SpeechSynthesisUtterance();
+  if (mode === 'ko') {
+    utterance.text = detail && detail.explanations?.ko ? `${dish.hangul}. ${detail.explanations.ko}` : dish.hangul;
+    utterance.lang = 'ko-KR';
+    utterance.rate = 0.9;
+    const koVoice = pickVoiceForLang('ko-KR');
+    if (koVoice) utterance.voice = koVoice;
+  } else if (mode === 'en') {
+    utterance.text = detail && detail.explanations?.en
+      ? `${detail.names?.en || dish.romanization}. ${detail.explanations.en}`
+      : `${dish.romanization}. ${dish.summary}`;
+    utterance.lang = 'en-US';
+    utterance.rate = 0.96;
+    const enVoice = pickVoiceForLang('en-US') || pickVoiceForLang('en');
+    if (enVoice) utterance.voice = enVoice;
+  } else {
+    utterance.text = `${dish.name}。產區為${dish.regionName}。${dish.summary} ${dish.essay}`;
+    utterance.lang = 'zh-TW';
+    utterance.rate = 0.98;
+    const zhVoice = pickVoiceForLang('zh-TW') || pickVoiceForLang('zh-HK') || pickVoiceForLang('zh');
+    if (zhVoice) utterance.voice = zhVoice;
+  }
+
+  state.speakingMode = mode;
+  ambientAudio.setDucked(true);
+  updateSpeechPanelUI(dish);
+
+  utterance.onend = () => {
+    if (state.speakingMode === mode) {
+      state.speakingMode = null;
+      ambientAudio.setDucked(false);
+      updateSpeechPanelUI(dish);
+    }
+  };
+
+  utterance.onerror = () => {
+    state.speakingMode = null;
+    ambientAudio.setDucked(false);
+    updateSpeechPanelUI(dish);
+  };
+
+  window.speechSynthesis.speak(utterance);
+}
+
+function renderCurrentRoute({ autoPlayAudio = false } = {}) {
+  stopSpeechNarration();
   parseHashRoute();
   syncNavActiveState();
+
+  const targetTrackId = state.route === 'dish' && state.dishId ? state.dishId : 'home';
+  ambientAudio.setTrack(targetTrackId, { autoPlay: autoPlayAudio });
 
   let html = '';
   if (state.route === 'dishes') {
@@ -1244,6 +1771,7 @@ function renderCurrentRoute() {
   appView.innerHTML = html;
   attachBrokenImageFallbacks();
   wireViewInteractions();
+  syncDetailMusicButtonsUI();
   window.scrollTo({ top: 0, behavior: 'auto' });
 }
 
@@ -1350,7 +1878,47 @@ appView.addEventListener('click', (e) => {
   const cardMedia = e.target.closest('[data-open-dish]');
   if (cardMedia) {
     const id = cardMedia.getAttribute('data-open-dish');
+    ambientAudio.setTrack(id, { autoPlay: true });
     window.location.hash = `#/dish/${encodeURIComponent(id)}`;
+    return;
+  }
+
+  const dishLink = e.target.closest('a[href^="#/dish/"]');
+  if (dishLink) {
+    const href = dishLink.getAttribute('href') || '';
+    const targetId = decodeURIComponent(href.replace(/^#\/dish\//, ''));
+    if (targetId) {
+      ambientAudio.setTrack(targetId, { autoPlay: true });
+    }
+    return;
+  }
+
+  const dishMusicBtn = e.target.closest('[data-play-dish-music]');
+  if (dishMusicBtn) {
+    const targetId = dishMusicBtn.getAttribute('data-play-dish-music');
+    if (ambientAudio.isPlaying && ambientAudio.currentTrackId === targetId) {
+      ambientAudio.pause({ byUser: true });
+    } else {
+      ambientAudio.setTrack(targetId, { autoPlay: false });
+      ambientAudio.play().catch(() => {
+        showToast('您的瀏覽器無法啟動 Web Audio 背景音樂');
+      });
+    }
+    syncDetailMusicButtonsUI();
+    return;
+  }
+
+  const homeMusicBtn = e.target.closest('[data-play-home-music]');
+  if (homeMusicBtn) {
+    if (ambientAudio.isPlaying && ambientAudio.currentTrackId === 'home') {
+      ambientAudio.pause({ byUser: true });
+    } else {
+      ambientAudio.setTrack('home', { autoPlay: false });
+      ambientAudio.play().catch(() => {
+        showToast('您的瀏覽器無法啟動 Web Audio 背景音樂');
+      });
+    }
+    syncDetailMusicButtonsUI();
     return;
   }
 
@@ -1384,6 +1952,40 @@ appView.addEventListener('click', (e) => {
       detailStarBtn.getAttribute('data-rate-dish'),
       detailStarBtn.getAttribute('data-rate-value')
     );
+    return;
+  }
+
+  const speakBtn = e.target.closest('[data-speak-dish]');
+  if (speakBtn) {
+    speakDish(
+      speakBtn.getAttribute('data-speak-dish'),
+      speakBtn.getAttribute('data-speak-mode')
+    );
+    return;
+  }
+
+  const youtubeTrigger = e.target.closest('[data-load-youtube]');
+  if (youtubeTrigger) {
+    const videoId = youtubeTrigger.getAttribute('data-load-youtube');
+    const title = youtubeTrigger.getAttribute('data-video-title') || 'Korean food video';
+    const wrap = document.getElementById('video-embed-container');
+    if (wrap && videoId) {
+      ambientAudio.pause({ byUser: true });
+      const iframe = document.createElement('iframe');
+      iframe.className = 'video-embed-frame';
+      iframe.src = `https://www.youtube.com/embed/${encodeURIComponent(videoId)}?autoplay=1&rel=0`;
+      iframe.title = title;
+      iframe.allow = 'accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture';
+      iframe.allowFullscreen = true;
+      iframe.referrerPolicy = 'strict-origin-when-cross-origin';
+      wrap.innerHTML = '';
+      wrap.appendChild(iframe);
+    }
+    return;
+  }
+
+  if (e.target.closest('#stop-speech-btn')) {
+    stopSpeechNarration();
   }
 });
 
@@ -1505,8 +2107,89 @@ document.addEventListener('keydown', (e) => {
   }
 });
 
-window.addEventListener('hashchange', renderCurrentRoute);
+function syncBgmControlsUI(isPlaying, track = ambientAudio.currentTrack) {
+  if (!bgmToggleBtn) return;
+  bgmToggleBtn.setAttribute('aria-pressed', isPlaying ? 'true' : 'false');
+  bgmToggleBtn.classList.toggle('is-playing', isPlaying);
+  if (bgmStatusLabel) {
+    bgmStatusLabel.textContent = isPlaying ? tr('bgmPause') : tr('bgmPlay');
+  }
+  if (bgmTrackName && track) {
+    bgmTrackName.textContent = track.title;
+  }
+  if (bgmTrackMood && track) {
+    bgmTrackMood.textContent = track.mood;
+  }
+  if (bgmIconPlay && bgmIconPause) {
+    bgmIconPlay.hidden = isPlaying;
+    bgmIconPause.hidden = !isPlaying;
+  }
+  syncDetailMusicButtonsUI();
+}
+
+ambientAudio.onStateChange = syncBgmControlsUI;
+
+if (bgmVolumeSlider) {
+  bgmVolumeSlider.value = String(ambientAudio.volume);
+  bgmVolumeSlider.addEventListener('input', (e) => {
+    ambientAudio.setVolume(e.target.value);
+  });
+}
+
+if (bgmToggleBtn) {
+  bgmToggleBtn.addEventListener('click', async () => {
+    try {
+      await ambientAudio.toggle();
+    } catch {
+      showToast('您的瀏覽器無法啟動 Web Audio 背景音樂');
+    }
+  });
+}
+
+// Start home music gracefully when the user explicitly clicks a home/nav link
+document.querySelectorAll('.site-header a, .site-footer a').forEach((link) => {
+  link.addEventListener('click', () => {
+    const href = link.getAttribute('href') || '';
+    if (href.startsWith('#/dish/')) {
+      const targetId = decodeURIComponent(href.replace(/^#\/dish\//, ''));
+      ambientAudio.setTrack(targetId, { autoPlay: true });
+    } else if (href === '#/' || href === '#/dishes' || href === '#/regions' || href === '#/notes') {
+      ambientAudio.setTrack('home', { autoPlay: true });
+    }
+  });
+});
+
+// Start drawer dish music immediately when clicked from saved list
+drawerBody.addEventListener('click', (e) => {
+  const dishAnchor = e.target.closest('a[href^="#/dish/"]');
+  if (dishAnchor) {
+    const href = dishAnchor.getAttribute('href') || '';
+    const targetId = decodeURIComponent(href.replace(/^#\/dish\//, ''));
+    if (targetId) {
+      ambientAudio.setTrack(targetId, { autoPlay: true });
+    }
+  }
+});
+
+window.addEventListener('hashchange', () => {
+  renderCurrentRoute({ autoPlayAudio: ambientAudio.isPlaying });
+});
+
+if (langSelectEl) {
+  langSelectEl.addEventListener('change', (e) => {
+    const nextLang = e.target.value;
+    state.lang = nextLang;
+    saveLang(nextLang);
+    applyStaticTranslations();
+    renderCurrentRoute({ autoPlayAudio: false });
+    if (state.drawerOpen) {
+      renderDrawerContent();
+    }
+  });
+}
 
 // Initial boot
+applyStaticTranslations();
+syncBgmControlsUI(false, ambientAudio.currentTrack);
 updateSavedCountUI();
-renderCurrentRoute();
+renderCurrentRoute({ autoPlayAudio: false });
